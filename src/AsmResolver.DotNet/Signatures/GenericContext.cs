@@ -8,6 +8,7 @@ namespace AsmResolver.DotNet.Signatures
     /// </summary>
     public readonly struct GenericContext
     {
+
         /// <summary>
         /// Creates a new instance of the <see cref="GenericContext"/> class.
         /// </summary>

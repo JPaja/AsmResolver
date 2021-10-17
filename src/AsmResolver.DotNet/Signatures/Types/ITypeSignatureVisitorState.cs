@@ -107,9 +107,9 @@ namespace AsmResolver.DotNet.Signatures.Types
         /// Visits an instance of a <see cref="FunctionPointerTypeSignature"/>.
         /// </summary>
         /// <param name="signature">The signature to visit.</param>
-        /// <param name="state">Additional state.</param>
+        /// <param name="context">Additional state.</param>
         /// <returns>The result provided by the visitor.</returns>
-        TResult VisitFunctionPointerType(FunctionPointerTypeSignature signature, TState state);
+        TResult VisitFunctionPointerType(FunctionPointerTypeSignature signature, TState context);
     }
 
 }
