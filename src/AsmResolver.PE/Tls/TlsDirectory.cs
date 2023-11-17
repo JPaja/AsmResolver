@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Threading;
+using AsmResolver.Collections;
 using AsmResolver.IO;
 using AsmResolver.PE.Relocations;
 
@@ -10,23 +11,25 @@ namespace AsmResolver.PE.Tls
     /// </summary>
     public class TlsDirectory : SegmentBase, ITlsDirectory
     {
-        private readonly LazyVariable<IReadableSegment?> _templateData;
-        private TlsCallbackCollection? _callbackFunctions;
+        private readonly LazyVariable<TlsDirectory, IReadableSegment?> _templateData;
+        private ReferenceTable? _callbackFunctions;
+        private ulong _imageBase = 0x00400000;
+        private bool _is32Bit = true;
 
         /// <summary>
         /// Initializes a new empty TLS data directory.
         /// </summary>
         public TlsDirectory()
         {
-            _templateData = new LazyVariable<IReadableSegment?>(GetTemplateData);
+            _templateData = new LazyVariable<TlsDirectory, IReadableSegment?>(x => x.GetTemplateData());
             Index = SegmentReference.Null;
         }
 
         /// <inheritdoc />
         public IReadableSegment? TemplateData
         {
-            get => _templateData.Value;
-            set => _templateData.Value = value;
+            get => _templateData.GetValue(this);
+            set => _templateData.SetValue(value);
         }
 
         /// <inheritdoc />
@@ -37,7 +40,7 @@ namespace AsmResolver.PE.Tls
         }
 
         /// <inheritdoc />
-        public TlsCallbackCollection CallbackFunctions
+        public ReferenceTable CallbackFunctions
         {
             get
             {
@@ -62,18 +65,12 @@ namespace AsmResolver.PE.Tls
         }
 
         /// <inheritdoc />
-        public ulong ImageBase
+        public override void UpdateOffsets(in RelocationParameters parameters)
         {
-            get;
-            set;
-        } = 0x00400000;
-
-        /// <inheritdoc />
-        public bool Is32Bit
-        {
-            get;
-            set;
-        } = true;
+            _imageBase = parameters.ImageBase;
+            _is32Bit = parameters.Is32Bit;
+            base.UpdateOffsets(in parameters);
+        }
 
         /// <summary>
         /// Obtains the block of template data.
@@ -91,34 +88,35 @@ namespace AsmResolver.PE.Tls
         /// <remarks>
         /// This method is called upon initialization of the <see cref="CallbackFunctions"/> property.
         /// </remarks>
-        protected virtual TlsCallbackCollection GetCallbackFunctions() => new(this);
+        protected virtual ReferenceTable GetCallbackFunctions() => new(ReferenceTableAttributes.Va | ReferenceTableAttributes.Adaptive | ReferenceTableAttributes.ZeroTerminated);
 
         /// <inheritdoc />
         public IEnumerable<BaseRelocation> GetRequiredBaseRelocations()
         {
-            int pointerSize = Is32Bit ? sizeof(uint) : sizeof(ulong);
-            var type = Is32Bit ? RelocationType.HighLow : RelocationType.Dir64;
+            int pointerSize = _is32Bit ? sizeof(uint) : sizeof(ulong);
+            var type = _is32Bit ? RelocationType.HighLow : RelocationType.Dir64;
 
             var result = new List<BaseRelocation>(4 + CallbackFunctions.Count);
             for (int i = 0; i < 4; i++)
                 result.Add(new BaseRelocation(type, this.ToReference(i * pointerSize)));
             for (int i = 0; i < CallbackFunctions.Count; i++)
                 result.Add(new BaseRelocation(type, CallbackFunctions.ToReference(i * pointerSize)));
+
             return result;
         }
 
         /// <inheritdoc />
         public override uint GetPhysicalSize()
         {
-            int pointerSize = Is32Bit ? sizeof(uint) : sizeof(ulong);
+            int pointerSize = _is32Bit ? sizeof(uint) : sizeof(ulong);
             return (uint) (pointerSize * 4 + 2 * sizeof(uint));
         }
 
         /// <inheritdoc />
         public override void Write(IBinaryStreamWriter writer)
         {
-            ulong imageBase = ImageBase;
-            bool is32Bit = Is32Bit;
+            ulong imageBase = _imageBase;
+            bool is32Bit = _is32Bit;
 
             if (TemplateData is { } data)
             {

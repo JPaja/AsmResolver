@@ -40,8 +40,8 @@ namespace AsmResolver.PE.Exports.Builder
         public ExportDirectoryBuffer()
         {
             // Initialize table buffers.
-            _addressTableBuffer = new ExportAddressTableBuffer();
             _nameTableBuffer = new NameTableBuffer();
+            _addressTableBuffer = new ExportAddressTableBuffer(_nameTableBuffer);
             _ordinalNamePointerTable = new OrdinalNamePointerTableBuffer(_nameTableBuffer);
 
             _contentsBuilder = new SegmentBuilder
@@ -77,16 +77,20 @@ namespace AsmResolver.PE.Exports.Builder
             {
                 _addressTableBuffer.AddSymbol(symbol);
                 _ordinalNamePointerTable.AddSymbol(symbol);
+
                 if (symbol.IsByName)
                     _nameTableBuffer.AddName(symbol.Name);
+
+                if (symbol.IsForwarder)
+                    _nameTableBuffer.AddName(symbol.ForwarderName);
             }
         }
 
         /// <inheritdoc />
-        public override void UpdateOffsets(ulong newOffset, uint newRva)
+        public override void UpdateOffsets(in RelocationParameters parameters)
         {
-            base.UpdateOffsets(newOffset, newRva);
-            _contentsBuilder.UpdateOffsets(newOffset + ExportDirectoryHeaderSize, newRva + ExportDirectoryHeaderSize);
+            base.UpdateOffsets(parameters);
+            _contentsBuilder.UpdateOffsets(parameters.WithAdvance(ExportDirectoryHeaderSize));
         }
 
         /// <inheritdoc />

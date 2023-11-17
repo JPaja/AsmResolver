@@ -21,6 +21,28 @@ namespace AsmResolver.DotNet
             type.Name == name && type.Namespace == ns;
 
         /// <summary>
+        /// Determines whether a type matches a namespace and name pair.
+        /// </summary>
+        /// <param name="type">The type.</param>
+        /// <param name="ns">The namespace.</param>
+        /// <param name="name">The name.</param>
+        /// <returns><c>true</c> if the name and the namespace of the type matches the provided values,
+        /// <c>false</c> otherwise.</returns>
+        public static bool IsTypeOfUtf8(this ITypeDefOrRef type, Utf8String? ns, Utf8String? name) =>
+            type.Name == name && type.Namespace == ns;
+
+        /// <summary>
+        /// Determines whether a type matches a namespace and name pair.
+        /// </summary>
+        /// <param name="type">The type.</param>
+        /// <param name="ns">The namespace.</param>
+        /// <param name="name">The name.</param>
+        /// <returns><c>true</c> if the name and the namespace of the type matches the provided values,
+        /// <c>false</c> otherwise.</returns>
+        public static bool IsTypeOfUtf8(this ExportedType type, Utf8String? ns, Utf8String? name) =>
+            type.Name == name && type.Namespace == ns;
+
+        /// <summary>
         /// Constructs a new single-dimension, zero based array signature with the provided type descriptor
         /// as element type.
         /// </summary>
@@ -100,7 +122,24 @@ namespace AsmResolver.DotNet
         public static GenericInstanceTypeSignature MakeGenericInstanceType(
             this ITypeDescriptor type, params TypeSignature[] typeArguments)
         {
-            return new GenericInstanceTypeSignature(type.ToTypeDefOrRef(), type.IsValueType, typeArguments);
+            return type.MakeGenericInstanceType(type.IsValueType, typeArguments);
+        }
+
+        /// <summary>
+        /// Constructs a new pointer type signature with the provided type descriptor as element type.
+        /// as element type.
+        /// </summary>
+        /// <param name="type">The element type.</param>
+        /// <param name="isValueType"><c>true</c> if the type is a value type, <c>false</c> otherwise.</param>
+        /// <param name="typeArguments">The arguments to instantiate the type with.</param>
+        /// <returns>The constructed by-reference type signature.</returns>
+        /// <remarks>
+        /// This function can be used to avoid type resolution on type references.
+        /// </remarks>
+        public static GenericInstanceTypeSignature MakeGenericInstanceType(
+            this ITypeDescriptor type, bool isValueType, params TypeSignature[] typeArguments)
+        {
+            return new GenericInstanceTypeSignature(type.ToTypeDefOrRef(), isValueType, typeArguments);
         }
 
         /// <summary>

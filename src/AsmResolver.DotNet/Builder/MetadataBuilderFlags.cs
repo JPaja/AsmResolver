@@ -126,11 +126,23 @@ namespace AsmResolver.DotNet.Builder
             | PreserveAssemblyReferenceIndices | PreserveMethodSpecificationIndices,
 
         /// <summary>
-        /// Indicates any kind of index into a blob or tables stream should be preserved whenever possible during the
-        /// construction of the metadata directory.
+        /// Indicates unconventional / spurious metadata streams present in the .NET metadata directory should be
+        /// preserved when possible.
+        /// </summary>
+        PreserveUnknownStreams = 0x20000,
+
+        /// <summary>
+        /// Indicates unconventional metadata stream order in the .NET metadata directory should be preserved when
+        /// possible.
+        /// </summary>
+        PreserveStreamOrder = 0x40000,
+
+        /// <summary>
+        /// Indicates any kind of index into a blob or tables stream, as well as unknown spurious metadata streams
+        /// should be preserved whenever possible during the construction of the metadata directory.
         /// </summary>
         PreserveAll = PreserveBlobIndices | PreserveGuidIndices | PreserveStringIndices | PreserveUserStringIndices
-                      | PreserveTableIndices,
+                      | PreserveTableIndices | PreserveUnknownStreams | PreserveStreamOrder,
 
         /// <summary>
         /// <para>
@@ -143,5 +155,18 @@ namespace AsmResolver.DotNet.Builder
         /// </para>
         /// </summary>
         NoStringsStreamOptimization = 0x20000,
+
+        /// <summary>
+        /// <para>
+        /// By default, when adding two embedded resources to a file with identical contents, AsmResolver will not
+        /// add the second copy of the data to the output file and instead reuse the first blob. This can drastically
+        /// reduce the size of the final output file.
+        /// </para>
+        /// <para>
+        /// While supported by the .NET runtime, some post-processors (e.g., obfuscators) may not work well with this
+        /// or depend on individual resource items to be present. Setting this flag will disable this optimization.
+        /// </para>
+        /// </summary>
+        NoResourceDataDeduplication = 0x40000
     }
 }

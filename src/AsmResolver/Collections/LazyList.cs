@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
 
 namespace AsmResolver.Collections
 {
@@ -41,8 +42,11 @@ namespace AsmResolver.Collections
             }
             set
             {
-                EnsureIsInitialized();
-                OnSetItem(index, value);
+                lock (_items)
+                {
+                    EnsureIsInitialized();
+                    OnSetItem(index, value);
+                }
             }
         }
 
@@ -87,16 +91,30 @@ namespace AsmResolver.Collections
         /// </summary>
         protected abstract void Initialize();
 
+        /// <summary>
+        /// Performs any final adjustments to the collection after all initial items were added to the underlying list.
+        /// </summary>
+        /// <remarks>
+        /// Upon calling this method, the <see cref="IsInitialized"/> has already been set to <c>true</c>, but the
+        /// initialization lock has not been released yet. This means that any element in the list is guaranteed
+        /// to be still in its initial state. It is therefore safe to access elements, as well as adding or removing
+        /// items from <see cref="Items"/>.
+        /// </remarks>
+        protected virtual void PostInitialize()
+        {
+        }
+
         private void EnsureIsInitialized()
         {
             if (!IsInitialized)
             {
-                lock (this)
+                lock (_items)
                 {
                     if (!IsInitialized)
                     {
                         Initialize();
                         IsInitialized = true;
+                        PostInitialize();
                     }
                 }
             }
@@ -114,8 +132,11 @@ namespace AsmResolver.Collections
         /// <inheritdoc />
         public void Clear()
         {
-            OnClearItems();
-            IsInitialized = true;
+            lock (_items)
+            {
+                OnClearItems();
+                IsInitialized = true;
+            }
         }
 
         /// <inheritdoc />
@@ -135,11 +156,15 @@ namespace AsmResolver.Collections
         /// <inheritdoc />
         public bool Remove(TItem item)
         {
-            EnsureIsInitialized();
-            int index = Items.IndexOf(item);
-            if (index == -1)
-                return false;
-            OnRemoveItem(index);
+            lock (_items)
+            {
+                EnsureIsInitialized();
+                int index = Items.IndexOf(item);
+                if (index == -1)
+                    return false;
+                OnRemoveItem(index);
+            }
+
             return true;
         }
 
@@ -153,8 +178,11 @@ namespace AsmResolver.Collections
         /// <inheritdoc />
         public void Insert(int index, TItem item)
         {
-            EnsureIsInitialized();
-            OnInsertItem(index, item);
+            lock (_items)
+            {
+                EnsureIsInitialized();
+                OnInsertItem(index, item);
+            }
         }
 
         /// <summary>
@@ -164,15 +192,21 @@ namespace AsmResolver.Collections
         /// <param name="items">The items to insert.</param>
         private void InsertRange(int index, IEnumerable<TItem> items)
         {
-            EnsureIsInitialized();
-            OnInsertRange(index, items);
+            lock (_items)
+            {
+                EnsureIsInitialized();
+                OnInsertRange(index, items);
+            }
         }
 
         /// <inheritdoc />
         public void RemoveAt(int index)
         {
-            EnsureIsInitialized();
-            OnRemoveItem(index);
+            lock (_items)
+            {
+                EnsureIsInitialized();
+                OnRemoveItem(index);
+            }
         }
 
         /// <summary>

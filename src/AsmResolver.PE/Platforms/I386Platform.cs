@@ -25,13 +25,17 @@ namespace AsmResolver.PE.Platforms
         public override bool IsClrBootstrapperRequired => true;
 
         /// <inheritdoc />
-        public override RelocatableSegment CreateThunkStub(ulong imageBase, ISymbol entrypoint)
+        public override bool Is32Bit => true;
+
+        /// <inheritdoc />
+        public override RelocatableSegment CreateThunkStub(ISymbol entryPoint)
         {
-            var segment = new CodeSegment(imageBase, new byte[]
-            {
-                0xFF, 0x25, 0x00, 0x00, 0x00, 0x00  // jmp [&symbol]
-            });
-            segment.AddressFixups.Add(new AddressFixup(2, AddressFixupType.Absolute32BitAddress, entrypoint));
+            var segment = new DataSegment(new byte[]
+                {
+                    0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 // jmp [&symbol]
+                })
+                .AsPatchedSegment()
+                .Patch(2, AddressFixupType.Absolute32BitAddress, entryPoint);
 
             return new RelocatableSegment(segment, new[]
             {

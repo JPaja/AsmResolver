@@ -4,15 +4,12 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using AsmResolver.DotNet.Builder;
-using AsmResolver.DotNet.Cloning;
 using AsmResolver.DotNet.Serialized;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.DotNet.TestCases.NestedClasses;
 using AsmResolver.IO;
-using AsmResolver.PE.DotNet.Builder;
-using AsmResolver.PE.DotNet.Metadata.Strings;
 using AsmResolver.PE.DotNet.Metadata.Tables;
+using AsmResolver.PE.File.Headers;
 using AsmResolver.PE.Win32Resources;
 using Xunit;
 using FileAttributes = AsmResolver.PE.DotNet.Metadata.Tables.Rows.FileAttributes;
@@ -29,7 +26,7 @@ namespace AsmResolver.DotNet.Tests
         {
             using var stream = new MemoryStream();
             module.Write(stream);
-            return ModuleDefinition.FromReader(ByteArrayDataSource.CreateReader(stream.ToArray()));
+            return ModuleDefinition.FromReader(new BinaryStreamReader(stream.ToArray()));
         }
 
         [SkippableFact]
@@ -53,10 +50,90 @@ namespace AsmResolver.DotNet.Tests
         }
 
         [Fact]
+        public void LoadFromFileShouldPopulateResolverSearchDirectories()
+        {
+            string path = typeof(ModuleDefinitionTest).Assembly.Location;
+            var module = ModuleDefinition.FromFile(path);
+
+            Assert.Contains(
+                Path.GetDirectoryName(path),
+                ((AssemblyResolverBase) module.MetadataResolver.AssemblyResolver).SearchDirectories);
+        }
+
+        [Fact]
+        public void LoadFromBytesShouldLeaveSearchDirectoriesEmpty()
+        {
+            string path = typeof(ModuleDefinitionTest).Assembly.Location;
+            var module = ModuleDefinition.FromBytes(File.ReadAllBytes(path));
+
+            Assert.DoesNotContain(
+                Path.GetDirectoryName(path),
+                ((AssemblyResolverBase) module.MetadataResolver.AssemblyResolver).SearchDirectories);
+        }
+
+        [Fact]
+        public void LoadFromBytesWithWorkingDirectoryShouldPopulateSearchDirectories()
+        {
+            string path = typeof(ModuleDefinitionTest).Assembly.Location;
+            var module = ModuleDefinition.FromBytes(
+                File.ReadAllBytes(path),
+                new ModuleReaderParameters(Path.GetDirectoryName(path)));
+
+            Assert.Contains(
+                Path.GetDirectoryName(path),
+                ((AssemblyResolverBase) module.MetadataResolver.AssemblyResolver).SearchDirectories);
+        }
+
+        [Fact]
+        public void LoadFromFileWithSameWorkingDirectoryShouldNotPopulateSearchDirectoriesTwice()
+        {
+            string path = typeof(ModuleDefinitionTest).Assembly.Location;
+            var module = ModuleDefinition.FromFile(path,
+                new ModuleReaderParameters(Path.GetDirectoryName(path)));
+
+            Assert.Equal(1, ((AssemblyResolverBase) module.MetadataResolver.AssemblyResolver)
+                .SearchDirectories.Count(x => x == Path.GetDirectoryName(path)));
+        }
+
+        [Fact]
+        public void LoadFromFileWithDifferentWorkingDirectoryShouldPopulateSearchDirectoriesTwice()
+        {
+            string path = typeof(ModuleDefinitionTest).Assembly.Location;
+            string otherPath = @"C:\other\path";
+            var module = ModuleDefinition.FromFile(path, new ModuleReaderParameters(otherPath));
+
+            var searchDirectories = ((AssemblyResolverBase) module.MetadataResolver.AssemblyResolver).SearchDirectories;
+            Assert.Contains(Path.GetDirectoryName(path), searchDirectories);
+            Assert.Contains(otherPath, searchDirectories);
+        }
+
+        [Fact]
         public void ReadNameTest()
         {
             var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
             Assert.Equal("HelloWorld.exe", module.Name);
+        }
+
+        [Fact]
+        public void ReadMvidFromNormalMetadata()
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld_DoubleGuidStream);
+            Assert.Equal(
+                new Guid(new byte[]
+                {
+                    0x94, 0xe3, 0x75, 0xe2, 0x82, 0x8b, 0xac, 0x4c, 0xa3, 0x8c, 0xb3, 0x72, 0x4b, 0x81, 0xea, 0x05
+                }), module.Mvid);
+        }
+
+        [Fact]
+        public void ReadMvidFromEnCMetadata()
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld_DoubleGuidStream_EnC);
+            Assert.Equal(
+                new Guid(new byte[]
+                {
+                    0x8F, 0x6C, 0x77, 0x06, 0xEE, 0x44, 0x65, 0x41, 0xB0, 0xF7, 0x2D, 0xBD, 0x12, 0x7F, 0xE2, 0x1B
+                }), module.Mvid);
         }
 
         [Fact]
@@ -132,11 +209,30 @@ namespace AsmResolver.DotNet.Tests
         {
             var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
             var member = module.LookupMember(new MetadataToken(TableIndex.TypeRef, 12));
-            Assert.IsAssignableFrom<TypeReference>(member);
 
-            var typeRef = (TypeReference)member;
-            Assert.Equal("System", typeRef.Namespace);
-            Assert.Equal("Object", typeRef.Name);
+            var reference = Assert.IsAssignableFrom<TypeReference>(member);
+            Assert.Equal("System", reference.Namespace);
+            Assert.Equal("Object", reference.Name);
+        }
+
+        [Fact]
+        public void LookupTypeReferenceStronglyTyped()
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
+            var reference = module.LookupMember<TypeReference>(new MetadataToken(TableIndex.TypeRef, 12));
+
+            Assert.Equal("System", reference.Namespace);
+            Assert.Equal("Object", reference.Name);
+        }
+
+        [Fact]
+        public void TryLookupTypeReferenceStronglyTyped()
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
+
+            Assert.True(module.TryLookupMember(new MetadataToken(TableIndex.TypeRef, 12), out TypeReference reference));
+            Assert.Equal("System", reference.Namespace);
+            Assert.Equal("Object", reference.Name);
         }
 
         [Fact]
@@ -144,11 +240,20 @@ namespace AsmResolver.DotNet.Tests
         {
             var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
             var member = module.LookupMember(new MetadataToken(TableIndex.TypeDef, 2));
-            Assert.IsAssignableFrom<TypeDefinition>(member);
 
-            var typeDef = (TypeDefinition)member;
-            Assert.Equal("HelloWorld", typeDef.Namespace);
-            Assert.Equal("Program", typeDef.Name);
+            var definition = Assert.IsAssignableFrom<TypeDefinition>(member);
+            Assert.Equal("HelloWorld", definition.Namespace);
+            Assert.Equal("Program", definition.Name);
+        }
+
+        [Fact]
+        public void LookupTypeDefinitionStronglyTyped()
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
+            var definition = module.LookupMember<TypeDefinition>(new MetadataToken(TableIndex.TypeDef, 2));
+
+            Assert.Equal("HelloWorld", definition.Namespace);
+            Assert.Equal("Program", definition.Name);
         }
 
         [Fact]
@@ -156,11 +261,20 @@ namespace AsmResolver.DotNet.Tests
         {
             var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
             var member = module.LookupMember(new MetadataToken(TableIndex.AssemblyRef, 1));
-            Assert.IsAssignableFrom<AssemblyReference>(member);
 
-            var assemblyRef = (AssemblyReference)member;
-            Assert.Equal("mscorlib", assemblyRef.Name);
-            Assert.Same(module.AssemblyReferences[0], assemblyRef);
+            var reference = Assert.IsAssignableFrom<AssemblyReference>(member);
+            Assert.Equal("mscorlib", reference.Name);
+            Assert.Same(module.AssemblyReferences[0], reference);
+        }
+
+        [Fact]
+        public void LookupAssemblyReferenceStronglyTyped()
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
+            var reference = module.LookupMember<AssemblyReference>(new MetadataToken(TableIndex.AssemblyRef, 1));
+
+            Assert.Equal("mscorlib", reference.Name);
+            Assert.Same(module.AssemblyReferences[0], reference);
         }
 
         [Fact]
@@ -168,11 +282,20 @@ namespace AsmResolver.DotNet.Tests
         {
             var module = ModuleDefinition.FromFile(Path.Combine("Resources", "Manifest.exe"));
             var member = module.LookupMember(new MetadataToken(TableIndex.ModuleRef, 1));
-            Assert.IsAssignableFrom<ModuleReference>(member);
 
-            var moduleRef = (ModuleReference)member;
-            Assert.Equal("MyModel.netmodule", moduleRef.Name);
-            Assert.Same(module.ModuleReferences[0], moduleRef);
+            var reference =Assert.IsAssignableFrom<ModuleReference>(member);
+            Assert.Equal("MyModel.netmodule", reference.Name);
+            Assert.Same(module.ModuleReferences[0], reference);
+        }
+
+        [Fact]
+        public void LookupModuleReferenceStronglyTyped()
+        {
+            var module = ModuleDefinition.FromFile(Path.Combine("Resources", "Manifest.exe"));
+            var reference = module.LookupMember<ModuleReference>(new MetadataToken(TableIndex.ModuleRef, 1));
+
+            Assert.Equal("MyModel.netmodule", reference.Name);
+            Assert.Same(module.ModuleReferences[0], reference);
         }
 
         [Fact]
@@ -268,7 +391,7 @@ namespace AsmResolver.DotNet.Tests
             // Write and rebuild.
             using var stream = new MemoryStream();
             module.Write(stream);
-            var newModule = ModuleDefinition.FromReader(ByteArrayDataSource.CreateReader(stream.ToArray()));
+            var newModule = ModuleDefinition.FromReader(new BinaryStreamReader(stream.ToArray()));
 
             // Assert contents.
             var newDirectory = (IResourceDirectory)newModule.NativeResourceDirectory.Entries
@@ -327,6 +450,7 @@ namespace AsmResolver.DotNet.Tests
         public void DetectTargetNetFramework40()
         {
             var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
+            Assert.True(module.OriginalTargetRuntime.IsNetFramework);
             Assert.Contains(DotNetRuntimeInfo.NetFramework, module.OriginalTargetRuntime.Name);
             Assert.Equal(4, module.OriginalTargetRuntime.Version.Major);
             Assert.Equal(0, module.OriginalTargetRuntime.Version.Minor);
@@ -336,6 +460,7 @@ namespace AsmResolver.DotNet.Tests
         public void DetectTargetNetCore()
         {
             var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld_NetCore);
+            Assert.True(module.OriginalTargetRuntime.IsNetCoreApp);
             Assert.Contains(DotNetRuntimeInfo.NetCoreApp, module.OriginalTargetRuntime.Name);
             Assert.Equal(2, module.OriginalTargetRuntime.Version.Major);
             Assert.Equal(2, module.OriginalTargetRuntime.Version.Minor);
@@ -345,6 +470,7 @@ namespace AsmResolver.DotNet.Tests
         public void DetectTargetStandard()
         {
             var module = ModuleDefinition.FromFile(typeof(TestCases.Types.Class).Assembly.Location);
+            Assert.True(module.OriginalTargetRuntime.IsNetStandard);
             Assert.Contains(DotNetRuntimeInfo.NetStandard, module.OriginalTargetRuntime.Name);
             Assert.Equal(2, module.OriginalTargetRuntime.Version.Major);
         }
@@ -355,6 +481,148 @@ namespace AsmResolver.DotNet.Tests
             var module = new ModuleDefinition("SomeModule", KnownCorLibs.NetStandard_v2_0_0_0);
             var reference = Assert.Single(module.AssemblyReferences);
             Assert.Equal(KnownCorLibs.NetStandard_v2_0_0_0, reference, Comparer);
+        }
+
+        [Fact]
+        public void RewriteSystemPrivateCoreLib()
+        {
+            string runtimePath = DotNetCorePathProvider.Default
+                .GetRuntimePathCandidates("Microsoft.NETCore.App", new Version(3, 1, 0))
+                .FirstOrDefault() ?? throw new InvalidOperationException(".NET Core 3.1 is not installed.");
+            var module = ModuleDefinition.FromFile(Path.Combine(runtimePath, "System.Private.CoreLib.dll"));
+
+            using var stream = new MemoryStream();
+            module.Write(stream);
+        }
+
+        [Fact]
+        public void RewriteSystemRuntime()
+        {
+            string runtimePath = DotNetCorePathProvider.Default
+                .GetRuntimePathCandidates("Microsoft.NETCore.App", new Version(3, 1, 0))
+                .FirstOrDefault() ?? throw new InvalidOperationException(".NET Core 3.1 is not installed.");
+            var module = ModuleDefinition.FromFile(Path.Combine(runtimePath, "System.Runtime.dll"));
+
+            using var stream = new MemoryStream();
+            module.Write(stream);
+        }
+
+        [Fact]
+        public void RewriteSystemPrivateXml()
+        {
+            string runtimePath = DotNetCorePathProvider.Default
+                .GetRuntimePathCandidates("Microsoft.NETCore.App", new Version(3, 1, 0))
+                .FirstOrDefault() ?? throw new InvalidOperationException(".NET Core 3.1 is not installed.");
+            var module = ModuleDefinition.FromFile(Path.Combine(runtimePath, "System.Private.Xml.dll"));
+
+            using var stream = new MemoryStream();
+            module.Write(stream);
+        }
+
+        [Fact]
+        public void GetModuleTypeNetFramework()
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.ModuleCctorNetFramework);
+
+            // Module type should exist.
+            var type = module.GetModuleType();
+            Assert.NotNull(type);
+            Assert.Equal("CustomModuleType", type.Name);
+
+            // Creating module type should give us the existing type.
+            Assert.Same(type, module.GetOrCreateModuleType());
+        }
+
+        [Fact]
+        public void GetModuleTypeNet6()
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.ModuleCctorNet6);
+
+            // Module type should exist.
+            var type = module.GetModuleType();
+            Assert.NotNull(type);
+            Assert.Equal("<Module>", type.Name);
+
+            // Creating module type should give us the existing type.
+            Assert.Same(type, module.GetOrCreateModuleType());
+        }
+
+        [Fact]
+        public void GetModuleTypeAbsentNet6()
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.ModuleCctorAbsentNet6);
+
+            // Module type should not exist.
+            var type = module.GetModuleType();
+            Assert.Null(type);
+
+            // Creating should add it to the module.
+            type = module.GetOrCreateModuleType();
+            Assert.NotNull(type);
+            Assert.Same(type, module.GetModuleType());
+        }
+
+        [Fact]
+        public void GetModuleTypeLookalikeNet6()
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.ModuleCctorLookalikeNet6);
+
+            // Module type should not exist.
+            var type = module.GetModuleType();
+            Assert.Null(type);
+
+            // Creating should add it to the module.
+            type = module.GetOrCreateModuleType();
+            Assert.NotNull(type);
+            Assert.Same(type, module.GetModuleType());
+        }
+
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(false, true, false)]
+        [InlineData(true, false, true)]
+        [InlineData(true, true, true)]
+        public void IsLoadedAs32BitAnyCPUModule(bool assume32Bit, bool canLoadAs32Bit, bool expected)
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
+            Assert.Equal(expected, module.IsLoadedAs32Bit(assume32Bit, canLoadAs32Bit));
+        }
+
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(false, true, true)]
+        [InlineData(true, false, true)]
+        [InlineData(true, true, true)]
+        public void IsLoadedAs32BitAnyCPUModulePrefer32Bit(bool assume32Bit, bool canLoadAs32Bit, bool expected)
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
+            module.IsBit32Preferred = true;
+            Assert.Equal(expected, module.IsLoadedAs32Bit(assume32Bit, canLoadAs32Bit));
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void IsLoadedAs32Bit64BitModule(bool assume32Bit, bool canLoadAs32Bit)
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
+            module.MachineType = MachineType.Amd64;
+            Assert.False(module.IsLoadedAs32Bit(assume32Bit, canLoadAs32Bit));
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void IsLoadedAs32Bit32BitModule(bool assume32Bit, bool canLoadAs32Bit)
+        {
+            var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld);
+            module.MachineType = MachineType.I386;
+            module.IsBit32Required = true;
+            Assert.True(module.IsLoadedAs32Bit(assume32Bit, canLoadAs32Bit));
         }
     }
 }

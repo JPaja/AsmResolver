@@ -14,7 +14,7 @@ namespace AsmResolver.DotNet
         MetadataMember,
         ITypeDefOrRef
     {
-        private readonly LazyVariable<TypeSignature?> _signature;
+        private readonly LazyVariable<TypeSpecification, TypeSignature?> _signature;
         private IList<CustomAttribute>? _customAttributes;
 
         /// <summary>
@@ -24,7 +24,7 @@ namespace AsmResolver.DotNet
         protected TypeSpecification(MetadataToken token)
             : base(token)
         {
-            _signature = new LazyVariable<TypeSignature?>(GetSignature);
+            _signature = new LazyVariable<TypeSpecification, TypeSignature?>(x => x.GetSignature());
         }
 
         /// <summary>
@@ -42,8 +42,8 @@ namespace AsmResolver.DotNet
         /// </summary>
         public TypeSignature? Signature
         {
-            get => _signature.Value;
-            set => _signature.Value = value;
+            get => _signature.GetValue(this);
+            set => _signature.SetValue(value);
         }
 
         /// <summary>
@@ -61,7 +61,7 @@ namespace AsmResolver.DotNet
         string? ITypeDescriptor.Namespace => Namespace;
 
         /// <inheritdoc />
-        public string FullName => this.GetTypeFullName();
+        public string FullName => MemberNameGenerator.GetTypeFullName(this);
 
         /// <inheritdoc />
         public ModuleDefinition? Module => Signature?.Module;
@@ -94,6 +94,9 @@ namespace AsmResolver.DotNet
         /// <inheritdoc />
         public TypeSignature ToTypeSignature() =>
             Signature ?? throw new ArgumentException("Signature embedded into the type specification is null.");
+
+        /// <inheritdoc />
+        public TypeSignature ToTypeSignature(bool isValueType) => ToTypeSignature();
 
         /// <inheritdoc />
         public bool IsImportedInModule(ModuleDefinition module) => Signature?.IsImportedInModule(module) ?? false;

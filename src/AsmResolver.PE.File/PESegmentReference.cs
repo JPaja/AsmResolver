@@ -33,21 +33,23 @@ namespace AsmResolver.PE.File
         }
 
         /// <inheritdoc />
-        bool IOffsetProvider.CanUpdateOffsets => false;
-
-        /// <inheritdoc />
-        public bool CanRead => _peFile.TryGetSectionContainingRva(Rva, out _);
+        public bool CanRead => _peFile.TryGetSectionContainingRva(Rva, out var section) && section.IsReadable;
 
         /// <inheritdoc />
         public bool IsBounded => false;
 
-        /// <inheritdoc />
-        void IOffsetProvider.UpdateOffsets(ulong newOffset, uint newRva) => throw new InvalidOperationException();
+        /// <summary>
+        /// Gets a value indicating whether the reference points to a valid section within the PE file.
+        /// </summary>
+        public bool IsValidAddress => _peFile.TryGetSectionContainingRva(Rva, out _);
 
         /// <inheritdoc />
         public BinaryStreamReader CreateReader() => _peFile.CreateReaderAtRva(Rva);
 
         /// <inheritdoc />
         public ISegment? GetSegment() => throw new InvalidOperationException();
+
+        /// <inheritdoc />
+        public override string ToString() => $"0x{Rva:X8}";
     }
 }

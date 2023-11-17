@@ -20,8 +20,8 @@ namespace AsmResolver.PE.File
         /// </summary>
         public const uint ValidPESignature = 0x4550; // "PE\0\0"
 
-        private readonly LazyVariable<ISegment?> _extraSectionData;
-        private readonly LazyVariable<ISegment?> _eofData;
+        private readonly LazyVariable<PEFile, ISegment?> _extraSectionData;
+        private readonly LazyVariable<PEFile, ISegment?> _eofData;
         private IList<PESection>? _sections;
 
         /// <summary>
@@ -43,8 +43,8 @@ namespace AsmResolver.PE.File
             DosHeader = dosHeader ?? throw new ArgumentNullException(nameof(dosHeader));
             FileHeader = fileHeader ?? throw new ArgumentNullException(nameof(fileHeader));
             OptionalHeader = optionalHeader ?? throw new ArgumentNullException(nameof(optionalHeader));
-            _extraSectionData = new LazyVariable<ISegment?>(GetExtraSectionData);
-            _eofData = new LazyVariable<ISegment?>(GetEofData);
+            _extraSectionData = new LazyVariable<PEFile, ISegment?>(x =>x.GetExtraSectionData());
+            _eofData = new LazyVariable<PEFile, ISegment?>(x =>x.GetEofData());
             MappingMode = PEMappingMode.Unmapped;
         }
 
@@ -97,15 +97,15 @@ namespace AsmResolver.PE.File
         /// <inheritdoc />
         public ISegment? ExtraSectionData
         {
-            get => _extraSectionData.Value;
-            set => _extraSectionData.Value = value;
+            get => _extraSectionData.GetValue(this);
+            set => _extraSectionData.SetValue(value);
         }
 
         /// <inheritdoc />
         public ISegment? EofData
         {
-            get => _eofData.Value;
-            set => _eofData.Value = value;
+            get => _eofData.GetValue(this);
+            set => _eofData.SetValue(value);
         }
 
         /// <summary>
@@ -135,7 +135,7 @@ namespace AsmResolver.PE.File
         /// <param name="raw">The raw bytes representing the contents of the PE file to read.</param>
         /// <returns>The PE file that was read.</returns>
         /// <exception cref="BadImageFormatException">Occurs when the file does not follow the PE file format.</exception>
-        public static PEFile FromBytes(byte[] raw) => FromReader(ByteArrayDataSource.CreateReader(raw));
+        public static PEFile FromBytes(byte[] raw) => FromReader(new BinaryStreamReader(raw));
 
         /// <summary>
         /// Reads a mapped PE file starting at the provided module base address (HINSTANCE).
@@ -186,7 +186,9 @@ namespace AsmResolver.PE.File
             new SerializedPEFile(reader, mode);
 
         /// <inheritdoc />
-        public ISegmentReference GetReferenceToRva(uint rva) => new PESegmentReference(this, rva);
+        public ISegmentReference GetReferenceToRva(uint rva) => rva != 0
+            ? new PESegmentReference(this, rva)
+            : SegmentReference.Null;
 
         /// <inheritdoc />
         public uint FileOffsetToRva(ulong fileOffset) =>
@@ -216,8 +218,19 @@ namespace AsmResolver.PE.File
         /// <returns><c>true</c> if the section was found, <c>false</c> otherwise.</returns>
         public bool TryGetSectionContainingOffset(ulong fileOffset, [NotNullWhen(true)] out PESection? section)
         {
-            section = Sections.FirstOrDefault(s => s.ContainsFileOffset(fileOffset));
-            return section != null;
+            var sections = Sections;
+
+            for (int i = 0; i < sections.Count; i++)
+            {
+                if (sections[i].ContainsFileOffset(fileOffset))
+                {
+                    section = sections[i];
+                    return true;
+                }
+            }
+
+            section = null;
+            return false;
         }
 
         /// <inheritdoc />
@@ -231,8 +244,19 @@ namespace AsmResolver.PE.File
         /// <inheritdoc />
         public bool TryGetSectionContainingRva(uint rva,  [NotNullWhen(true)] out PESection? section)
         {
-            section = Sections.FirstOrDefault(s => s.ContainsRva(rva));
-            return section != null;
+            var sections = Sections;
+
+            for (int i = 0; i < sections.Count; i++)
+            {
+                if (sections[i].ContainsRva(rva))
+                {
+                    section = sections[i];
+                    return true;
+                }
+            }
+
+            section = null;
+            return false;
         }
 
         /// <inheritdoc />
@@ -260,8 +284,9 @@ namespace AsmResolver.PE.File
         /// <inheritdoc />
         public BinaryStreamReader CreateReaderAtFileOffset(uint fileOffset)
         {
-            var section = GetSectionContainingOffset(fileOffset);
-            return section.CreateReader(fileOffset);
+            return !TryCreateReaderAtFileOffset(fileOffset, out var reader)
+                ? throw new ArgumentOutOfRangeException(nameof(fileOffset))
+                : reader;
         }
 
         /// <inheritdoc />
@@ -270,6 +295,14 @@ namespace AsmResolver.PE.File
             if (TryGetSectionContainingOffset(fileOffset, out var section))
             {
                 reader = section.CreateReader(fileOffset);
+                return true;
+            }
+
+            if (EofData is IReadableSegment eofData
+                && fileOffset >= eofData.Offset
+                && fileOffset < eofData.Offset + eofData.GetPhysicalSize())
+            {
+                reader = eofData.CreateReader(fileOffset);
                 return true;
             }
 
@@ -290,6 +323,14 @@ namespace AsmResolver.PE.File
             if (TryGetSectionContainingOffset(fileOffset, out var section))
             {
                 reader = section.CreateReader(fileOffset, size);
+                return true;
+            }
+
+            if (EofData is IReadableSegment eofData
+                && fileOffset >= eofData.Offset
+                && fileOffset < eofData.Offset + eofData.GetPhysicalSize())
+            {
+                reader = eofData.CreateReader(fileOffset, size);
                 return true;
             }
 
@@ -367,31 +408,44 @@ namespace AsmResolver.PE.File
         /// </remarks>
         public void UpdateHeaders()
         {
-            var oldSections = Sections.Select(x => x.CreateHeader()).ToList();
+            var relocation = new RelocationParameters(OptionalHeader.ImageBase, 0, 0,
+                OptionalHeader.Magic == OptionalHeaderMagic.PE32);
 
-            FileHeader.NumberOfSections = (ushort) Sections.Count;
-
+            // Update offsets of PE headers.
             FileHeader.UpdateOffsets(
-                DosHeader.NextHeaderOffset + 4,
-                DosHeader.NextHeaderOffset + 4);
+                relocation.WithAdvance(DosHeader.NextHeaderOffset + sizeof(uint))
+            );
             OptionalHeader.UpdateOffsets(
-                FileHeader.Offset + FileHeader.GetPhysicalSize(),
-                FileHeader.Rva + FileHeader.GetVirtualSize());
+                relocation.WithAdvance((uint) FileHeader.Offset + FileHeader.GetPhysicalSize())
+            );
 
+            // Sync file header fields with actual observed values.
+            FileHeader.NumberOfSections = (ushort) Sections.Count;
             FileHeader.SizeOfOptionalHeader = (ushort) OptionalHeader.GetPhysicalSize();
-            OptionalHeader.SizeOfHeaders = (uint) (OptionalHeader.Offset
-                                                   + FileHeader.SizeOfOptionalHeader
-                                                   + SectionHeader.SectionHeaderSize * (uint) Sections.Count)
-                .Align(OptionalHeader.FileAlignment);
 
+            // Compute headers size, and update offsets of extra data.
+            uint peHeadersSize = (uint) OptionalHeader.Offset
+                + FileHeader.SizeOfOptionalHeader
+                + SectionHeader.SectionHeaderSize * (uint) Sections.Count;
+            ExtraSectionData?.UpdateOffsets(relocation.WithAdvance(peHeadersSize));
+
+            uint totalHeadersSize = peHeadersSize + (ExtraSectionData?.GetPhysicalSize() ?? 0);
+            OptionalHeader.SizeOfHeaders = totalHeadersSize.Align(OptionalHeader.FileAlignment);
+
+            // Re-align sections and directories.
+            var oldSections = Sections.Select(x => x.CreateHeader()).ToList();
             AlignSections();
-            AlignDataDirectoryEntries(oldSections);
+            AlignDataDirectoryEntries(oldSections);;
 
+            // Determine full size of image.
             var lastSection = Sections[Sections.Count - 1];
             OptionalHeader.SizeOfImage = lastSection.Rva
-                                         + lastSection.GetVirtualSize().Align(OptionalHeader.SectionAlignment);
+                + lastSection.GetVirtualSize().Align(OptionalHeader.SectionAlignment);
 
-            EofData?.UpdateOffsets(lastSection.Offset + lastSection.GetPhysicalSize(), OptionalHeader.SizeOfImage);
+            // Update EOF data offsets.
+            EofData?.UpdateOffsets(relocation.WithOffsetRva(
+                lastSection.Offset + lastSection.GetPhysicalSize(),
+                OptionalHeader.SizeOfImage));
         }
 
         /// <summary>
@@ -399,19 +453,20 @@ namespace AsmResolver.PE.File
         /// </summary>
         public void AlignSections()
         {
-            uint currentFileOffset = OptionalHeader.SizeOfHeaders;
+            var relocation = new RelocationParameters(
+                OptionalHeader.ImageBase,
+                OptionalHeader.SizeOfHeaders.Align(OptionalHeader.FileAlignment),
+                OptionalHeader.SizeOfHeaders.Align(OptionalHeader.SectionAlignment),
+                OptionalHeader.Magic == OptionalHeaderMagic.PE32);
 
             for (int i = 0; i < Sections.Count; i++)
             {
                 var section = Sections[i];
 
-                uint rva = i > 0
-                    ? Sections[i - 1].Rva + Sections[i - 1].GetVirtualSize()
-                    : OptionalHeader.SizeOfHeaders.Align(OptionalHeader.SectionAlignment);
-
-                currentFileOffset = currentFileOffset.Align(OptionalHeader.FileAlignment);
-                section.UpdateOffsets(currentFileOffset, rva.Align(OptionalHeader.SectionAlignment));
-                currentFileOffset += section.GetPhysicalSize();
+                section.UpdateOffsets(relocation);
+                relocation.Advance(
+                    section.GetPhysicalSize().Align(OptionalHeader.FileAlignment),
+                    section.GetVirtualSize().Align(OptionalHeader.SectionAlignment));
             }
         }
 

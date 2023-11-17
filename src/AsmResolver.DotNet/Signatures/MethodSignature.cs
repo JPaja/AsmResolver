@@ -18,7 +18,7 @@ namespace AsmResolver.DotNet.Signatures
         /// <param name="context">The blob reader context.</param>
         /// <param name="reader">The blob input stream.</param>
         /// <returns>The method signature.</returns>
-        public static MethodSignature FromReader(in BlobReadContext context, ref BinaryStreamReader reader)
+        public static MethodSignature FromReader(ref BlobReaderContext context, ref BinaryStreamReader reader)
         {
             var result = new MethodSignature(
                 (CallingConventionAttributes) reader.ReadByte(),
@@ -37,7 +37,7 @@ namespace AsmResolver.DotNet.Signatures
                 result.GenericParameterCount = (int) genericParameterCount;
             }
 
-            result.ReadParametersAndReturnType(context, ref reader);
+            result.ReadParametersAndReturnType(ref context, ref reader);
             return result;
         }
 
@@ -201,7 +201,7 @@ namespace AsmResolver.DotNet.Signatures
         public FunctionPointerTypeSignature MakeFunctionPointerType() => new(this);
 
         /// <inheritdoc />
-        protected override void WriteContents(BlobSerializationContext context)
+        protected override void WriteContents(in BlobSerializationContext context)
         {
             var writer = context.Writer;
 
@@ -226,11 +226,12 @@ namespace AsmResolver.DotNet.Signatures
             string parameterTypesString = string.Join(", ", ParameterTypes);
 
             string sentinelSuffix;
-            if (IsSentinel)
+            if (CallingConvention == CallingConventionAttributes.VarArg)
             {
                 sentinelSuffix = ParameterTypes.Count > 0
                     ? ", ..."
-                    : " ...";}
+                    : "...";
+            }
             else
             {
                 sentinelSuffix = string.Empty;

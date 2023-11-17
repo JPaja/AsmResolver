@@ -25,11 +25,13 @@ namespace AsmResolver.DotNet
         IOwnedCollectionElement<ModuleDefinition>,
         IOwnedCollectionElement<TypeDefinition>
     {
-        private readonly LazyVariable<Utf8String?> _namespace;
-        private readonly LazyVariable<Utf8String?> _name;
-        private readonly LazyVariable<ITypeDefOrRef?> _baseType;
-        private readonly LazyVariable<TypeDefinition?> _declaringType;
-        private readonly LazyVariable<ClassLayout?> _classLayout;
+        internal static readonly Utf8String ModuleTypeName = "<Module>";
+
+        private readonly LazyVariable<TypeDefinition, Utf8String?> _namespace;
+        private readonly LazyVariable<TypeDefinition, Utf8String?> _name;
+        private readonly LazyVariable<TypeDefinition, ITypeDefOrRef?> _baseType;
+        private readonly LazyVariable<TypeDefinition, TypeDefinition?> _declaringType;
+        private readonly LazyVariable<TypeDefinition, ClassLayout?> _classLayout;
         private IList<TypeDefinition>? _nestedTypes;
         private ModuleDefinition? _module;
         private IList<FieldDefinition>? _fields;
@@ -49,11 +51,11 @@ namespace AsmResolver.DotNet
         protected TypeDefinition(MetadataToken token)
             : base(token)
         {
-            _namespace = new LazyVariable<Utf8String?>(GetNamespace);
-            _name = new LazyVariable<Utf8String?>(GetName);
-            _baseType = new LazyVariable<ITypeDefOrRef?>(GetBaseType);
-            _declaringType = new LazyVariable<TypeDefinition?>(GetDeclaringType);
-            _classLayout = new LazyVariable<ClassLayout?>(GetClassLayout);
+            _namespace = new LazyVariable<TypeDefinition, Utf8String?>(x => x.GetNamespace());
+            _name = new LazyVariable<TypeDefinition, Utf8String?>(x => x.GetName());
+            _baseType = new LazyVariable<TypeDefinition, ITypeDefOrRef?>(x => x.GetBaseType());
+            _declaringType = new LazyVariable<TypeDefinition, TypeDefinition?>(x => x.GetDeclaringType());
+            _classLayout = new LazyVariable<TypeDefinition, ClassLayout?>(x => x.GetClassLayout());
         }
 
         /// <summary>
@@ -62,7 +64,7 @@ namespace AsmResolver.DotNet
         /// <param name="ns">The namespace the type resides in.</param>
         /// <param name="name">The name of the type.</param>
         /// <param name="attributes">The attributes associated to the type.</param>
-        public TypeDefinition(string? ns, string? name, TypeAttributes attributes)
+        public TypeDefinition(Utf8String? ns, Utf8String? name, TypeAttributes attributes)
             : this(ns, name, attributes, null)
         {
         }
@@ -74,7 +76,7 @@ namespace AsmResolver.DotNet
         /// <param name="name">The name of the type.</param>
         /// <param name="attributes">The attributes associated to the type.</param>
         /// <param name="baseType">The super class that this type extends.</param>
-        public TypeDefinition(string? ns, string? name, TypeAttributes attributes, ITypeDefOrRef? baseType)
+        public TypeDefinition(Utf8String? ns, Utf8String? name, TypeAttributes attributes, ITypeDefOrRef? baseType)
             : this(new MetadataToken(TableIndex.TypeDef, 0))
         {
             Namespace = ns;
@@ -91,8 +93,8 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public Utf8String? Namespace
         {
-            get => _namespace.Value;
-            set => _namespace.Value = value;
+            get => _namespace.GetValue(this);
+            set => _namespace.SetValue(value);
         }
 
         string? ITypeDescriptor.Namespace => Namespace;
@@ -105,8 +107,8 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public Utf8String? Name
         {
-            get => _name.Value;
-            set => _name.Value = value;
+            get => _name.GetValue(this);
+            set => _name.SetValue(value);
         }
 
         string? INameProvider.Name => Name;
@@ -114,7 +116,7 @@ namespace AsmResolver.DotNet
         /// <summary>
         /// Gets the full name (including namespace or declaring type full name) of the type.
         /// </summary>
-        public string FullName => this.GetTypeFullName();
+        public string FullName => MemberNameGenerator.GetTypeFullName(this);
 
         /// <summary>
         /// Gets or sets the attributes associated to the type.
@@ -413,8 +415,8 @@ namespace AsmResolver.DotNet
         /// </summary>
         public ITypeDefOrRef? BaseType
         {
-            get => _baseType.Value;
-            set => _baseType.Value = value;
+            get => _baseType.GetValue(this);
+            set => _baseType.SetValue(value);
         }
 
         /// <summary>
@@ -433,8 +435,8 @@ namespace AsmResolver.DotNet
         /// </summary>
         public TypeDefinition? DeclaringType
         {
-            get => _declaringType.Value;
-            private set => _declaringType.Value = value;
+            get => _declaringType.GetValue(this);
+            private set => _declaringType.SetValue(value);
         }
 
         ITypeDefOrRef? ITypeDefOrRef.DeclaringType => DeclaringType;
@@ -492,11 +494,34 @@ namespace AsmResolver.DotNet
         }
 
         /// <summary>
+        /// <c>true</c> if this is the global (i.e., &lt;Module&gt;) type, otherwise <c>false</c>.
+        /// </summary>
+        /// <remarks>
+        /// If the global (i.e., &lt;Module&gt;) type was not added or does not exist yet in the <see cref="Module"/>,
+        /// this will return <c>false</c>.
+        /// </remarks>
+        public bool IsModuleType
+        {
+            get
+            {
+                var module = Module?.GetModuleType();
+                return module != null && module == this;
+            }
+        }
+
+        /// <summary>
         /// Determines whether the type is marked as read-only.
         /// </summary>
         public bool IsReadOnly =>
             IsValueType
             && this.HasCustomAttribute("System.Runtime.CompilerServices", nameof(ReadOnlyAttribute));
+
+        /// <summary>
+        /// Determines whether the type is marked with the IsByRefLike attribute, indicating a ref struct definition.
+        /// </summary>
+        public bool IsByRefLike =>
+            IsValueType
+            && this.HasCustomAttribute("System.Runtime.CompilerServices", "IsByRefLikeAttribute");
 
         /// <summary>
         /// Gets a collection of fields defined in the type.
@@ -617,56 +642,96 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public ClassLayout? ClassLayout
         {
-            get => _classLayout.Value;
-            set => _classLayout.Value = value;
+            get => _classLayout.GetValue(this);
+            set => _classLayout.SetValue(value);
         }
 
         /// <summary>
-        /// Determines whether the type inherits from a particular type
+        /// Determines whether the type inherits from a particular type.
         /// </summary>
         /// <param name="fullName">The full name of the type</param>
-        /// <returns>Whether the current <see cref="TypeDefinition"/> inherits the type</returns>
-        public bool InheritsFrom(string fullName)
+        /// <returns>
+        /// <c>true</c> whether the current <see cref="TypeDefinition"/> inherits from the type,
+        /// <c>false</c> otherwise.
+        /// </returns>
+        public bool InheritsFrom(string fullName) => FindInTypeTree(x => x.FullName == fullName);
+
+        /// <summary>
+        /// Determines whether the type inherits from a particular type.
+        /// </summary>
+        /// <param name="ns">The namespace of the type.</param>
+        /// <param name="name">The name of the type.</param>
+        /// <returns>
+        /// <c>true</c> whether the current <see cref="TypeDefinition"/> inherits from the type,
+        /// <c>false</c> otherwise.
+        /// </returns>
+        public bool InheritsFrom(string? ns, string name) => FindInTypeTree(x => x.IsTypeOf(ns, name));
+
+        /// <summary>
+        /// Determines whether the type inherits from a particular type.
+        /// </summary>
+        /// <param name="ns">The namespace of the type.</param>
+        /// <param name="name">The name of the type.</param>
+        /// <returns>
+        /// <c>true</c> whether the current <see cref="TypeDefinition"/> inherits from the type,
+        /// <c>false</c> otherwise.
+        /// </returns>
+        public bool InheritsFrom(Utf8String? ns, Utf8String name) => FindInTypeTree(x => x.IsTypeOfUtf8(ns, name));
+
+        /// <summary>
+        /// Determines whether the type implements a particular interface.
+        /// </summary>
+        /// <param name="fullName">The full name of the interface</param>
+        /// <returns>
+        /// <c>true</c> whether the current <see cref="TypeDefinition"/> implements the interface,
+        /// <c>false</c> otherwise.
+        /// </returns>
+        public bool Implements(string fullName)
         {
-            var type = this;
-            do
-            {
-                if (type.FullName == fullName)
-                    return true;
-
-                var current = type;
-                type = type.BaseType?.Resolve();
-
-                // This prevents an issue where the base type is the same as itself
-                // ... so basically a cyclic dependency
-                if (current == type)
-                    return false;
-            } while (type is {});
-
-            return false;
+            return FindInTypeTree(x => x.Interfaces.Any(@interface => @interface.Interface?.FullName == fullName));
         }
 
         /// <summary>
-        /// Determines whether the type implements a particular interface
+        /// Determines whether the type implements a particular interface.
         /// </summary>
-        /// <param name="fullName">The full name of the interface</param>
-        /// <returns>Whether the type implements the interface</returns>
-        public bool Implements(string fullName)
+        /// <param name="ns">The namespace of the type.</param>
+        /// <param name="name">The name of the type.</param>
+        /// <returns>
+        /// <c>true</c> whether the current <see cref="TypeDefinition"/> implements the interface,
+        /// <c>false</c> otherwise.
+        /// </returns>
+        public bool Implements(string? ns, string name) => FindInTypeTree(
+            x => x.Interfaces.Any(@interface => @interface.Interface?.IsTypeOf(ns, name) ?? false));
+
+        /// <summary>
+        /// Determines whether the type implements a particular interface.
+        /// </summary>
+        /// <param name="ns">The namespace of the type.</param>
+        /// <param name="name">The name of the type.</param>
+        /// <returns>
+        /// <c>true</c> whether the current <see cref="TypeDefinition"/> implements the interface,
+        /// <c>false</c> otherwise.
+        /// </returns>
+        public bool Implements(Utf8String? ns, Utf8String name) => FindInTypeTree(
+            x => x.Interfaces.Any(@interface => @interface.Interface?.IsTypeOfUtf8(ns, name) ?? false));
+
+        private bool FindInTypeTree(Predicate<TypeDefinition> condition)
         {
+            var visited = new List<TypeDefinition>();
+
             var type = this;
             do
             {
-                if (type.Interfaces.Any(@interface => @interface.Interface?.FullName == fullName))
+                // Protect against malicious cyclic dependency graphs.
+                if (visited.Contains(type))
+                    return false;
+
+                if (condition(type))
                     return true;
 
-                var current = type;
+                visited.Add(type);
                 type = type.BaseType?.Resolve();
-
-                // This prevents an issue where the base type is the same as itself
-                // ... so basically a cyclic dependency
-                if (current == type)
-                    return false;
-            } while (type is {});
+            } while (type is not null);
 
             return false;
         }
@@ -674,10 +739,13 @@ namespace AsmResolver.DotNet
         ITypeDefOrRef ITypeDescriptor.ToTypeDefOrRef() => this;
 
         /// <inheritdoc />
-        public TypeSignature ToTypeSignature()
+        public TypeSignature ToTypeSignature() => ToTypeSignature(IsValueType);
+
+        /// <inheritdoc />
+        public TypeSignature ToTypeSignature(bool isValueType)
         {
             return Module?.CorLibTypeFactory.FromType(this) as TypeSignature
-                   ?? new TypeDefOrRefSignature(this, IsValueType);
+                   ?? new TypeDefOrRefSignature(this, isValueType);
         }
 
         /// <inheritdoc />
@@ -764,15 +832,18 @@ namespace AsmResolver.DotNet
         }
 
         /// <summary>
-        /// Gets the static constructor that is executed when the CLR loads this type.
+        /// Finds the static constructor that is executed when the CLR loads this type.
         /// </summary>
         /// <returns>The static constructor, or <c>null</c> if none is present.</returns>
         public MethodDefinition? GetStaticConstructor()
         {
-            return Methods.FirstOrDefault(m =>
-                m.IsConstructor
-                && m.IsStatic
-                && m.Parameters.Count == 0);
+            for (int i = 0; i < Methods.Count; i++)
+            {
+                if (Methods[i] is {IsConstructor: true, IsStatic: true, Parameters.Count: 0} method)
+                    return method;
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -801,20 +872,71 @@ namespace AsmResolver.DotNet
                 if (module == null)
                     throw new ArgumentNullException(nameof(module));
 
-                cctor = new MethodDefinition(".cctor",
-                    MethodAttributes.Private
-                    | MethodAttributes.Static
-                    | MethodAttributes.SpecialName
-                    | MethodAttributes.RuntimeSpecialName,
-                    MethodSignature.CreateStatic(module.CorLibTypeFactory.Void));
-
-                cctor.CilMethodBody = new CilMethodBody(cctor);
-                cctor.CilMethodBody.Instructions.Add(new CilInstruction(0, CilOpCodes.Ret));
-
+                cctor = MethodDefinition.CreateStaticConstructor(module);
                 Methods.Insert(0, cctor);
             }
 
             return cctor;
+        }
+
+        /// <summary>
+        /// Finds the instance parameterless constructor this type defines.
+        /// </summary>
+        /// <returns>The constructor, or <c>null</c> if none is present.</returns>
+        public MethodDefinition? GetConstructor()
+        {
+            return GetConstructor(SignatureComparer.Default, (IList<TypeSignature>) Array.Empty<TypeSignature>());
+        }
+
+        /// <summary>
+        /// Finds the instance constructor with the provided parameter types this type defines.
+        /// </summary>
+        /// <param name="parameterTypes">An ordered list of types the parameters of the constructor should have.</param>
+        /// <returns>The constructor, or <c>null</c> if none is present.</returns>
+        public MethodDefinition? GetConstructor(params TypeSignature[] parameterTypes)
+        {
+            return GetConstructor(SignatureComparer.Default, parameterTypes);
+        }
+
+        /// <summary>
+        /// Finds the instance constructor with the provided parameter types this type defines.
+        /// </summary>
+        /// <param name="comparer">The signature comparer to use when comparing the parameter types.</param>
+        /// <param name="parameterTypes">An ordered list of types the parameters of the constructor should have.</param>
+        /// <returns>The constructor, or <c>null</c> if none is present.</returns>
+        public MethodDefinition? GetConstructor(SignatureComparer comparer, params TypeSignature[] parameterTypes)
+        {
+            return GetConstructor(comparer, (IList<TypeSignature>) parameterTypes);
+        }
+
+        /// <summary>
+        /// Finds the instance constructor with the provided parameter types this type defines.
+        /// </summary>
+        /// <param name="comparer">The signature comparer to use when comparing the parameter types.</param>
+        /// <param name="parameterTypes">An ordered list of types the parameters of the constructor should have.</param>
+        /// <returns>The constructor, or <c>null</c> if none is present.</returns>
+        public MethodDefinition? GetConstructor(SignatureComparer comparer, IList<TypeSignature> parameterTypes)
+        {
+            for (int i = 0; i < Methods.Count; i++)
+            {
+                if (Methods[i] is not {IsConstructor: true, IsStatic: false} method)
+                    continue;
+
+                if (method.Parameters.Count != parameterTypes.Count)
+                    continue;
+
+                bool fullMatch = true;
+                for (int j = 0; j < method.Parameters.Count && fullMatch; j++)
+                {
+                    if (!comparer.Equals(method.Parameters[j].ParameterType, parameterTypes[j]))
+                        fullMatch = false;
+                }
+
+                if (fullMatch)
+                    return method;
+            }
+
+            return null;
         }
 
         /// <summary>

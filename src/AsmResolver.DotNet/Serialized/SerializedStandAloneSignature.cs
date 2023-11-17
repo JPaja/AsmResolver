@@ -36,14 +36,15 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         protected override CallingConventionSignature? GetSignature()
         {
-            if (!_context.Metadata.TryGetStream<BlobStream>(out var blobStream)
+            if (_context.BlobStream is not { } blobStream
                 || !blobStream.TryGetBlobReaderByIndex(_row.Signature, out var reader))
             {
                 return _context.BadImageAndReturn<CallingConventionSignature>(
                     $"Invalid signature blob index in stand-alone signature {MetadataToken.ToString()}.");
             }
 
-            return CallingConventionSignature.FromReader(new BlobReadContext(_context), ref reader);
+            var context = new BlobReaderContext(_context);
+            return CallingConventionSignature.FromReader(ref context, ref reader);
         }
 
         /// <inheritdoc />

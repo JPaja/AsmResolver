@@ -17,7 +17,7 @@ namespace AsmResolver.DotNet.Signatures.Security
         /// <param name="context">The blob reader context.</param>
         /// <param name="reader">The input blob stream.</param>
         /// <returns>The security attribute.</returns>
-        public static SecurityAttribute FromReader(in BlobReadContext context, ref BinaryStreamReader reader)
+        public static SecurityAttribute FromReader(in BlobReaderContext context, ref BinaryStreamReader reader)
         {
             string? typeName = reader.ReadSerString();
             var type = string.IsNullOrEmpty(typeName)
@@ -39,10 +39,7 @@ namespace AsmResolver.DotNet.Signatures.Security
             }
 
             for (int i = 0; i < namedArgumentCount; i++)
-            {
-                var argument = CustomAttributeNamedArgument.FromReader(context, ref reader);
-                result.NamedArguments.Add(argument);
-            }
+                result.NamedArguments.Add(CustomAttributeNamedArgument.FromReader(context, ref reader));
 
             return result;
         }

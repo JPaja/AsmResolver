@@ -24,7 +24,7 @@ namespace AsmResolver.DotNet
     {
         private IList<ModuleDefinition>? _modules;
         private IList<SecurityDeclaration>? _securityDeclarations;
-        private readonly LazyVariable<byte[]?> _publicKey;
+        private readonly LazyVariable<AssemblyDefinition, byte[]?> _publicKey;
         private byte[]? _publicKeyToken;
 
         /// <summary>
@@ -98,7 +98,7 @@ namespace AsmResolver.DotNet
         protected AssemblyDefinition(MetadataToken token)
             : base(token)
         {
-            _publicKey = new LazyVariable<byte[]?>(GetPublicKey);
+            _publicKey = new LazyVariable<AssemblyDefinition, byte[]?>(x => x.GetPublicKey());
         }
 
         /// <summary>
@@ -106,7 +106,7 @@ namespace AsmResolver.DotNet
         /// </summary>
         /// <param name="name">The name of the assembly.</param>
         /// <param name="version">The version of the assembly.</param>
-        public AssemblyDefinition(string? name, Version version)
+        public AssemblyDefinition(Utf8String? name, Version version)
             : this(new MetadataToken(TableIndex.Assembly, 0))
         {
             Name = name;
@@ -169,10 +169,10 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public byte[]? PublicKey
         {
-            get => _publicKey.Value;
+            get => _publicKey.GetValue(this);
             set
             {
-                _publicKey.Value = value;
+                _publicKey.SetValue(value);
                 _publicKeyToken = null;
             }
         }
@@ -245,7 +245,7 @@ namespace AsmResolver.DotNet
 
                 if (ctor?.DeclaringType is not null
                     && ctor.DeclaringType.IsTypeOf("System.Runtime.Versioning", nameof(TargetFrameworkAttribute))
-                    && CustomAttributes[i].Signature?.FixedArguments[0].Element is string name
+                    && CustomAttributes[i].Signature?.FixedArguments[0].Element?.ToString() is { } name
                     && DotNetRuntimeInfo.TryParse(name, out info))
                 {
                     return true;
@@ -290,11 +290,9 @@ namespace AsmResolver.DotNet
             for (int i = 0; i < Modules.Count; i++)
             {
                 var module = Modules[i];
-                string modulePath;
-                if (module == ManifestModule)
-                    modulePath = filePath;
-                else
-                    modulePath = Path.Combine(directory, module.Name ?? $"module{i}.bin");
+                string modulePath = module == ManifestModule
+                    ? filePath
+                    : Path.Combine(directory, module.Name?.Value ?? $"module{i}.bin");
 
                 module.Write(modulePath, imageBuilder, fileBuilder);
             }

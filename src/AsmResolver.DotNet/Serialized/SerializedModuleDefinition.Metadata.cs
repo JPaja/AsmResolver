@@ -49,7 +49,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToManyRelation<uint, uint> InitializeTypeDefinitionTree()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var nestedClassTable = tablesStream.GetTable<NestedClassRow>(TableIndex.NestedClass);
 
             var typeDefTree = new OneToManyRelation<uint, uint>();
@@ -59,7 +59,7 @@ namespace AsmResolver.DotNet.Serialized
             return typeDefTree;
         }
 
-        internal ICollection<uint> GetNestedTypeRids(uint enclosingTypeRid)
+        internal OneToManyRelation<uint, uint>.ValueSet GetNestedTypeRids(uint enclosingTypeRid)
         {
             EnsureTypeDefinitionTreeInitialized();
             return _typeDefTree.GetValues(enclosingTypeRid);
@@ -103,7 +103,7 @@ namespace AsmResolver.DotNet.Serialized
         [MemberNotNull(nameof(_semanticMethods))]
         private void InitializeMethodSemantics()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var semanticsTable = tablesStream.GetTable<MethodSemanticsRow>(TableIndex.MethodSemantics);
             var encoder = tablesStream.GetIndexEncoder(CodedIndex.HasSemantics);
 
@@ -123,7 +123,7 @@ namespace AsmResolver.DotNet.Serialized
             Interlocked.CompareExchange(ref _semanticMethods, semanticMethods, null);
         }
 
-        internal ICollection<uint> GetMethodSemantics(MetadataToken owner)
+        internal OneToManyRelation<MetadataToken, uint>.ValueSet GetMethodSemantics(MetadataToken owner)
         {
             EnsureMethodSemanticsInitialized();
             return _semantics.GetValues(owner);
@@ -151,7 +151,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToOneRelation<MetadataToken, uint> GetConstants()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var constantTable = tablesStream.GetTable<ConstantRow>(TableIndex.Constant);
             var encoder = tablesStream.GetIndexEncoder(CodedIndex.HasConstant);
 
@@ -195,7 +195,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToManyRelation<MetadataToken, uint> InitializeCustomAttributes()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var attributeTable = tablesStream.GetTable<CustomAttributeRow>(TableIndex.CustomAttribute);
             var encoder = tablesStream.GetIndexEncoder(CodedIndex.HasCustomAttribute);
 
@@ -213,7 +213,7 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         protected override IList<CustomAttribute> GetCustomAttributes() => GetCustomAttributeCollection(this);
 
-        internal ICollection<uint> GetCustomAttributes(MetadataToken ownerToken)
+        internal OneToManyRelation<MetadataToken, uint>.ValueSet GetCustomAttributes(MetadataToken ownerToken)
         {
             EnsureCustomAttributesInitialized();
             return _customAttributes.GetValues(ownerToken);
@@ -249,7 +249,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToManyRelation<MetadataToken, uint> InitializeSecurityDeclarations()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var declarationTable = tablesStream.GetTable<SecurityDeclarationRow>(TableIndex.DeclSecurity);
             var encoder = tablesStream.GetIndexEncoder(CodedIndex.HasDeclSecurity);
 
@@ -294,7 +294,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToManyRelation<MetadataToken, uint> InitializeGenericParameters()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var parameterTable = tablesStream.GetTable<GenericParameterRow>(TableIndex.GenericParam);
             var encoder = tablesStream.GetIndexEncoder(CodedIndex.TypeOrMethodDef);
 
@@ -315,7 +315,7 @@ namespace AsmResolver.DotNet.Serialized
             return _genericParameters.GetKey(parameterRid);
         }
 
-        internal ICollection<uint> GetGenericParameters(MetadataToken ownerToken)
+        internal OneToManyRelation<MetadataToken, uint>.ValueSet GetGenericParameters(MetadataToken ownerToken)
         {
             EnsureGenericParametersInitialized();
             return _genericParameters.GetValues(ownerToken);
@@ -330,7 +330,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToManyRelation<MetadataToken, uint> InitializeGenericParameterConstraints()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var constraintTable = tablesStream.GetTable<GenericParameterConstraintRow>(TableIndex.GenericParamConstraint);
 
             var constraints = new OneToManyRelation<MetadataToken, uint>(constraintTable.Count);
@@ -350,7 +350,7 @@ namespace AsmResolver.DotNet.Serialized
             return _genericParameterConstraints.GetKey(constraintRid);
         }
 
-        internal ICollection<uint> GetGenericParameterConstraints(MetadataToken ownerToken)
+        internal OneToManyRelation<MetadataToken, uint>.ValueSet GetGenericParameterConstraints(MetadataToken ownerToken)
         {
             EnsureGenericParameterConstrainsInitialized();
             return _genericParameterConstraints.GetValues(ownerToken);
@@ -365,7 +365,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToManyRelation<MetadataToken, uint> InitializeInterfaces()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var interfaceImplTable = tablesStream.GetTable<InterfaceImplementationRow>(TableIndex.InterfaceImpl);
 
             var interfaces = new OneToManyRelation<MetadataToken, uint>(interfaceImplTable.Count);
@@ -385,7 +385,7 @@ namespace AsmResolver.DotNet.Serialized
             return _interfaces.GetKey(implementationRid);
         }
 
-        internal ICollection<uint> GetInterfaceImplementationRids(MetadataToken ownerToken)
+        internal OneToManyRelation<MetadataToken, uint>.ValueSet GetInterfaceImplementationRids(MetadataToken ownerToken)
         {
             EnsureInterfacesInitialized();
             return _interfaces.GetValues(ownerToken);
@@ -400,7 +400,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToManyRelation<MetadataToken, uint> InitializeMethodImplementations()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var methodImplTable = tablesStream.GetTable<MethodImplementationRow>(TableIndex.MethodImpl);
 
             var methodImplementations = new OneToManyRelation<MetadataToken, uint>(methodImplTable.Count);
@@ -414,7 +414,7 @@ namespace AsmResolver.DotNet.Serialized
             return methodImplementations;
         }
 
-        internal ICollection<uint> GetMethodImplementationRids(MetadataToken ownerToken)
+        internal OneToManyRelation<MetadataToken, uint>.ValueSet GetMethodImplementationRids(MetadataToken ownerToken)
         {
             EnsureMethodImplementationsInitialized();
             return _methodImplementations.GetValues(ownerToken);
@@ -429,7 +429,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToOneRelation<MetadataToken, uint> InitializeClassLayouts()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var layoutTable = tablesStream.GetTable<ClassLayoutRow>(TableIndex.ClassLayout);
 
             var layouts = new OneToOneRelation<MetadataToken, uint>(layoutTable.Count);
@@ -458,7 +458,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToOneRelation<MetadataToken, uint> InitializeImplementationMaps()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var mapTable = tablesStream.GetTable<ImplementationMapRow>(TableIndex.ImplMap);
             var encoder = tablesStream.GetIndexEncoder(CodedIndex.TypeOrMethodDef);
 
@@ -494,7 +494,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToOneRelation<MetadataToken, uint> InitializeFieldRvas()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var rvaTable = tablesStream.GetTable<FieldRvaRow>(TableIndex.FieldRva);
 
             var rvas = new OneToOneRelation<MetadataToken, uint>(rvaTable.Count);
@@ -523,7 +523,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToOneRelation<MetadataToken, uint> InitializeFieldMarshals()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var marshalTable = tablesStream.GetTable<FieldMarshalRow>(TableIndex.FieldMarshal);
             var encoder = tablesStream.GetIndexEncoder(CodedIndex.HasFieldMarshal);
 
@@ -546,12 +546,9 @@ namespace AsmResolver.DotNet.Serialized
 
         internal MarshalDescriptor? GetFieldMarshal(MetadataToken ownerToken)
         {
-            var metadata = DotNetDirectory.Metadata!;
-            var table = metadata
-                .GetStream<TablesStream>()
-                .GetTable<FieldMarshalRow>(TableIndex.FieldMarshal);
+            var table = ReaderContext.TablesStream.GetTable<FieldMarshalRow>(TableIndex.FieldMarshal);
 
-            if (!metadata.TryGetStream<BlobStream>(out var blobStream)
+            if (ReaderContext.BlobStream is not { } blobStream
                 || !table.TryGetByRid(GetFieldMarshalRid(ownerToken), out var row)
                 || !blobStream.TryGetBlobReaderByIndex(row.NativeType, out var reader))
             {
@@ -570,7 +567,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private OneToOneRelation<MetadataToken, uint> InitializeFieldLayouts()
         {
-            var tablesStream = DotNetDirectory.Metadata!.GetStream<TablesStream>();
+            var tablesStream = ReaderContext.TablesStream;
             var layoutTable = tablesStream.GetTable<FieldLayoutRow>(TableIndex.FieldLayout);
 
             var fieldLayouts = new OneToOneRelation<MetadataToken, uint>(layoutTable.Count);

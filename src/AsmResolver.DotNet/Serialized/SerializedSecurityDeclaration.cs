@@ -49,14 +49,14 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         protected override PermissionSetSignature? GetPermissionSet()
         {
-            if (!_context.Metadata.TryGetStream<BlobStream>(out var blobStream)
+            if (_context.BlobStream is not { } blobStream
                 || !blobStream.TryGetBlobReaderByIndex(_row.PermissionSet, out var reader))
             {
                 return _context.BadImageAndReturn<PermissionSetSignature>(
                     $"Invalid permission set blob index in security declaration {MetadataToken.ToString()}.");
             }
 
-            return PermissionSetSignature.FromReader(new BlobReadContext(_context), ref reader);
+            return PermissionSetSignature.FromReader(new BlobReaderContext(_context), ref reader);
         }
     }
 }

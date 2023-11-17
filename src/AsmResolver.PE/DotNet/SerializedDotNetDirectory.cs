@@ -1,6 +1,8 @@
 using System;
 using AsmResolver.IO;
 using AsmResolver.PE.DotNet.Metadata;
+using AsmResolver.PE.DotNet.Metadata.Tables;
+using AsmResolver.PE.DotNet.ReadyToRun;
 using AsmResolver.PE.DotNet.Resources;
 using AsmResolver.PE.DotNet.VTableFixups;
 using AsmResolver.PE.File.Headers;
@@ -39,7 +41,11 @@ namespace AsmResolver.PE.DotNet
             MinorRuntimeVersion = reader.ReadUInt16();
             _metadataDirectory = DataDirectory.FromReader(ref reader);
             Flags = (DotNetDirectoryFlags) reader.ReadUInt32();
-            Entrypoint = reader.ReadUInt32();
+
+            EntryPoint = (Flags & DotNetDirectoryFlags.NativeEntryPoint) != 0
+                ? new DotNetEntryPoint(context.File.GetReferenceToRva(reader.ReadUInt32()))
+                : new DotNetEntryPoint(new MetadataToken(reader.ReadUInt32()));
+
             _resourcesDirectory = DataDirectory.FromReader(ref reader);
             _strongNameDirectory = DataDirectory.FromReader(ref reader);
             _codeManagerDirectory = DataDirectory.FromReader(ref reader);
@@ -60,8 +66,7 @@ namespace AsmResolver.PE.DotNet
                 return null;
             }
 
-            return new SerializedMetadata(_context, ref directoryReader);
-
+            return DotNet.Metadata.Metadata.FromReader(directoryReader, MetadataReaderContext.FromReaderContext(_context));
         }
 
         /// <inheritdoc />
@@ -126,7 +131,7 @@ namespace AsmResolver.PE.DotNet
             }
 
             var vtables = new VTableFixupsDirectory();
-            vtables.UpdateOffsets(directoryReader.Offset, directoryReader.Rva);
+            vtables.UpdateOffsets(_context.GetRelocation(directoryReader.Offset, directoryReader.Rva));
 
             for (int i = 0; i < directoryReader.Length / 8; i++)
             {
@@ -156,7 +161,7 @@ namespace AsmResolver.PE.DotNet
         }
 
         /// <inheritdoc />
-        protected override IReadableSegment? GetManagedNativeHeader()
+        protected override IManagedNativeHeader? GetManagedNativeHeader()
         {
             if (!_nativeHeaderDirectory.IsPresentInPE)
                 return null;
@@ -167,10 +172,12 @@ namespace AsmResolver.PE.DotNet
                 return null;
             }
 
-            // TODO: interpretation instead of raw contents.
-            return DataSegment.FromReader(ref directoryReader);
-
+            var signature = (ManagedNativeHeaderSignature) directoryReader.Fork().ReadUInt32();
+            return signature switch
+            {
+                ManagedNativeHeaderSignature.Rtr => new SerializedReadyToRunDirectory(_context, ref directoryReader),
+                _ => new CustomManagedNativeHeader(signature, directoryReader.ReadSegment(directoryReader.RemainingLength))
+            };
         }
-
     }
 }

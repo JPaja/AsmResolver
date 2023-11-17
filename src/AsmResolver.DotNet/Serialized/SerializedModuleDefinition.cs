@@ -71,10 +71,18 @@ namespace AsmResolver.DotNet.Serialized
             // Find assembly definition and corlib assembly.
             Assembly = FindParentAssembly();
             CorLibTypeFactory = CreateCorLibTypeFactory();
-
             OriginalTargetRuntime = DetectTargetRuntime();
-            MetadataResolver = new DefaultMetadataResolver(CreateAssemblyResolver(
-                readerParameters.PEReaderParameters.FileService));
+
+            // Initialize metadata resolution engines.
+            var resolver = CreateAssemblyResolver(readerParameters.PEReaderParameters.FileService);
+            if (!string.IsNullOrEmpty(readerParameters.WorkingDirectory)
+                && resolver is AssemblyResolverBase resolverBase
+                && !resolverBase.SearchDirectories.Contains(readerParameters.WorkingDirectory!))
+            {
+                resolverBase.SearchDirectories.Add(readerParameters.WorkingDirectory!);
+            }
+
+            MetadataResolver = new DefaultMetadataResolver(resolver);
 
             // Prepare lazy RID lists.
             _fieldLists = new LazyRidListRelation<TypeDefinitionRow>(metadata, TableIndex.Field, TableIndex.TypeDef,
@@ -119,7 +127,7 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         public override bool TryLookupString(MetadataToken token, [NotNullWhen(true)] out string? value)
         {
-            if (!ReaderContext.Metadata.TryGetStream<UserStringsStream>(out var userStringsStream))
+            if (ReaderContext.UserStringsStream is not { } userStringsStream)
             {
                 value = null;
                 return false;
@@ -131,14 +139,12 @@ namespace AsmResolver.DotNet.Serialized
 
         /// <inheritdoc />
         public override IndexEncoder GetIndexEncoder(CodedIndex codedIndex) =>
-            ReaderContext.Metadata.GetStream<TablesStream>().GetIndexEncoder(codedIndex);
+            ReaderContext.TablesStream.GetIndexEncoder(codedIndex);
 
         /// <inheritdoc />
         public override IEnumerable<TypeReference> GetImportedTypeReferences()
         {
-            var table = ReaderContext.Metadata
-                .GetStream<TablesStream>()
-                .GetTable(TableIndex.TypeRef);
+            var table = ReaderContext.TablesStream.GetTable(TableIndex.TypeRef);
 
             for (uint rid = 1; rid <= table.Count; rid++)
             {
@@ -153,9 +159,7 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         public override IEnumerable<MemberReference> GetImportedMemberReferences()
         {
-            var table = ReaderContext.Metadata
-                .GetStream<TablesStream>()
-                .GetTable(TableIndex.MemberRef);
+            var table = ReaderContext.TablesStream.GetTable(TableIndex.MemberRef);
 
             for (uint rid = 1; rid <= table.Count; rid++)
             {
@@ -168,50 +172,24 @@ namespace AsmResolver.DotNet.Serialized
         }
 
         /// <inheritdoc />
-        protected override Utf8String? GetName()
-        {
-            return ReaderContext.Metadata.TryGetStream<StringsStream>(out var stringsStream)
-                ? stringsStream.GetStringByIndex(_row.Name)
-                : null;
-        }
+        protected override Utf8String? GetName() => ReaderContext.StringsStream?.GetStringByIndex(_row.Name);
 
         /// <inheritdoc />
-        protected override Guid GetMvid()
-        {
-            return ReaderContext.Metadata.TryGetStream<GuidStream>(out var guidStream)
-                ? guidStream.GetGuidByIndex(_row.Mvid)
-                : Guid.Empty;
-        }
+        protected override Guid GetMvid() => ReaderContext.GuidStream?.GetGuidByIndex(_row.Mvid) ?? Guid.Empty;
 
         /// <inheritdoc />
-        protected override Guid GetEncId()
-        {
-            return ReaderContext.Metadata.TryGetStream<GuidStream>(out var guidStream)
-                ? guidStream.GetGuidByIndex(_row.EncId)
-                : Guid.Empty;
-        }
+        protected override Guid GetEncId() => ReaderContext.GuidStream?.GetGuidByIndex(_row.EncId) ?? Guid.Empty;
 
         /// <inheritdoc />
-        protected override Guid GetEncBaseId()
-        {
-            return ReaderContext.Metadata.TryGetStream<GuidStream>(out var guidStream)
-                ? guidStream.GetGuidByIndex(_row.EncBaseId)
-                : Guid.Empty;
-        }
+        protected override Guid GetEncBaseId() => ReaderContext.GuidStream?.GetGuidByIndex(_row.EncBaseId) ?? Guid.Empty;
 
         /// <inheritdoc />
         protected override IList<TypeDefinition> GetTopLevelTypes()
         {
             EnsureTypeDefinitionTreeInitialized();
 
-            var typeDefTable = ReaderContext.Metadata
-                .GetStream<TablesStream>()
-                .GetTable<TypeDefinitionRow>(TableIndex.TypeDef);
-
-            int nestedTypeCount = ReaderContext.Metadata
-                .GetStream<TablesStream>()
-                .GetTable(TableIndex.NestedClass)
-                .Count;
+            var typeDefTable = ReaderContext.TablesStream.GetTable<TypeDefinitionRow>(TableIndex.TypeDef);
+            int nestedTypeCount = ReaderContext.TablesStream.GetTable(TableIndex.NestedClass).Count;
 
             var types = new OwnedCollection<ModuleDefinition, TypeDefinition>(this,
                 typeDefTable.Count - nestedTypeCount);
@@ -232,9 +210,7 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         protected override IList<AssemblyReference> GetAssemblyReferences()
         {
-            var table = ReaderContext.Metadata
-                .GetStream<TablesStream>()
-                .GetTable<AssemblyReferenceRow>(TableIndex.AssemblyRef);
+            var table = ReaderContext.TablesStream.GetTable<AssemblyReferenceRow>(TableIndex.AssemblyRef);
 
             var result = new OwnedCollection<ModuleDefinition, AssemblyReference>(this, table.Count);
 
@@ -251,9 +227,7 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         protected override IList<ModuleReference> GetModuleReferences()
         {
-            var table = ReaderContext.Metadata
-                .GetStream<TablesStream>()
-                .GetTable(TableIndex.ModuleRef);
+            var table = ReaderContext.TablesStream.GetTable(TableIndex.ModuleRef);
 
             var result = new OwnedCollection<ModuleDefinition, ModuleReference>(this, table.Count);
 
@@ -270,9 +244,7 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         protected override IList<FileReference> GetFileReferences()
         {
-            var table = ReaderContext.Metadata
-                .GetStream<TablesStream>()
-                .GetTable(TableIndex.File);
+            var table = ReaderContext.TablesStream.GetTable(TableIndex.File);
 
             var result = new OwnedCollection<ModuleDefinition, FileReference>(this, table.Count);
 
@@ -289,9 +261,7 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         protected override IList<ManifestResource> GetResources()
         {
-            var table = ReaderContext.Metadata
-                .GetStream<TablesStream>()
-                .GetTable(TableIndex.ManifestResource);
+            var table = ReaderContext.TablesStream.GetTable(TableIndex.ManifestResource);
 
             var result = new OwnedCollection<ModuleDefinition, ManifestResource>(this, table.Count);
 
@@ -308,9 +278,7 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         protected override IList<ExportedType> GetExportedTypes()
         {
-            var table = ReaderContext.Metadata
-                .GetStream<TablesStream>()
-                .GetTable(TableIndex.ExportedType);
+            var table = ReaderContext.TablesStream.GetTable(TableIndex.ExportedType);
 
             var result = new OwnedCollection<ModuleDefinition, ExportedType>(this, table.Count);
 
@@ -328,16 +296,21 @@ namespace AsmResolver.DotNet.Serialized
         protected override string GetRuntimeVersion() => ReaderContext.Metadata!.VersionString;
 
         /// <inheritdoc />
-        protected override IManagedEntrypoint? GetManagedEntrypoint()
+        protected override IManagedEntryPoint? GetManagedEntryPoint()
         {
-            if ((DotNetDirectory.Flags & DotNetDirectoryFlags.NativeEntrypoint) != 0)
+            if ((DotNetDirectory.Flags & DotNetDirectoryFlags.NativeEntryPoint) != 0)
             {
-                // TODO: native entrypoints.
+                // TODO: native entry points.
                 return null;
             }
 
-            if (DotNetDirectory.Entrypoint != 0)
-                return LookupMember(DotNetDirectory.Entrypoint) as IManagedEntrypoint;
+            if (DotNetDirectory.EntryPoint.IsManaged)
+            {
+                var token = DotNetDirectory.EntryPoint.MetadataToken;
+                return !TryLookupMember<IManagedEntryPoint>(token, out var member)
+                    ? ReaderContext.BadImageAndReturn<IManagedEntryPoint>("Module contained an invalid managed entry point metadata token.")
+                    : member;
+            }
 
             return null;
         }
@@ -350,9 +323,7 @@ namespace AsmResolver.DotNet.Serialized
 
         private AssemblyDefinition? FindParentAssembly()
         {
-            var assemblyTable = ReaderContext.Metadata
-                .GetStream<TablesStream>()
-                .GetTable<AssemblyDefinitionRow>();
+            var assemblyTable = ReaderContext.TablesStream.GetTable<AssemblyDefinitionRow>();
 
             if (assemblyTable.Count > 0)
             {
@@ -378,12 +349,11 @@ namespace AsmResolver.DotNet.Serialized
             // TODO: perhaps check public key tokens.
 
             IResolutionScope? mostRecentCorLib = null;
-            var mostRecentVersion = new Version();
             foreach (var reference in AssemblyReferences)
             {
                 if (reference.Name is not null && KnownCorLibs.KnownCorLibNames.Contains(reference.Name))
                 {
-                    if (mostRecentVersion < reference.Version)
+                    if (mostRecentCorLib is null || reference.Version > mostRecentCorLib.GetAssembly()!.Version)
                         mostRecentCorLib = reference;
                 }
             }

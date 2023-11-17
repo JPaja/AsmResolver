@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using AsmResolver.IO;
 using AsmResolver.PE.DotNet.Metadata.Tables.Rows;
@@ -11,10 +12,12 @@ namespace AsmResolver.DotNet.Signatures.Types
     public class GenericInstanceTypeSignature : TypeSignature, IGenericArgumentsProvider
     {
         private readonly List<TypeSignature> _typeArguments;
+        private ITypeDefOrRef _genericType;
+        private bool _isValueType;
 
-        internal new static GenericInstanceTypeSignature FromReader(in BlobReadContext context, ref BinaryStreamReader reader)
+        internal new static GenericInstanceTypeSignature FromReader(ref BlobReaderContext context, ref BinaryStreamReader reader)
         {
-            var genericType = TypeSignature.FromReader(context, ref reader);
+            var genericType = TypeSignature.FromReader(ref context, ref reader);
             var signature = new GenericInstanceTypeSignature(genericType.ToTypeDefOrRef(), genericType.ElementType == ElementType.ValueType);
 
             if (!reader.TryReadCompressedUInt32(out uint count))
@@ -25,7 +28,7 @@ namespace AsmResolver.DotNet.Signatures.Types
 
             signature._typeArguments.Capacity = (int) count;
             for (int i = 0; i < count; i++)
-                signature._typeArguments.Add(TypeSignature.FromReader(context, ref reader));
+                signature._typeArguments.Add(TypeSignature.FromReader(ref context, ref reader));
 
             return signature;
         }
@@ -55,9 +58,9 @@ namespace AsmResolver.DotNet.Signatures.Types
         private GenericInstanceTypeSignature(ITypeDefOrRef genericType, bool isValueType,
             IEnumerable<TypeSignature> typeArguments)
         {
-            GenericType = genericType;
+            _genericType = genericType;
             _typeArguments = new List<TypeSignature>(typeArguments);
-            IsValueType = isValueType;
+            _isValueType = isValueType;
         }
 
         /// <inheritdoc />
@@ -68,8 +71,12 @@ namespace AsmResolver.DotNet.Signatures.Types
         /// </summary>
         public ITypeDefOrRef GenericType
         {
-            get;
-            set;
+            get => _genericType;
+            set
+            {
+                _genericType = value;
+                _isValueType = _genericType.IsValueType;
+            }
         }
 
         /// <summary>
@@ -83,7 +90,7 @@ namespace AsmResolver.DotNet.Signatures.Types
             get
             {
                 string genericArgString = string.Join(", ", TypeArguments);
-                return $"{GenericType?.Name ?? NullTypeToString}<{genericArgString}>";
+                return $"{GenericType.Name ?? NullTypeToString}<{genericArgString}>";
             }
         }
 
@@ -97,10 +104,7 @@ namespace AsmResolver.DotNet.Signatures.Types
         public override ModuleDefinition? Module => GenericType.Module;
 
         /// <inheritdoc />
-        public override bool IsValueType
-        {
-            get;
-        }
+        public override bool IsValueType => _isValueType;
 
         /// <inheritdoc />
         public override TypeDefinition? Resolve() => GenericType.Resolve();
@@ -124,7 +128,82 @@ namespace AsmResolver.DotNet.Signatures.Types
         }
 
         /// <inheritdoc />
-        protected override void WriteContents(BlobSerializationContext context)
+        public override TypeSignature? GetDirectBaseClass()
+        {
+            var genericType = GenericType.Resolve();
+            if (genericType is null)
+                return null;
+
+            // Interfaces have System.Object as direct base class.
+            if (genericType.IsInterface)
+                return Module!.CorLibTypeFactory.Object;
+
+            if (genericType.BaseType is not { } baseType)
+                return null;
+
+            // If the base type is not generic, treat it as a normal TypeDefOrRef.
+            if (baseType is TypeDefinition or TypeReference)
+                return baseType.ToTypeSignature(IsValueType);
+
+            // At this point we expect a type specification. Substitute any generic type arguments present in it.
+            return baseType is TypeSpecification { Signature: { } signatureBaseType }
+                ? signatureBaseType.StripModifiers().InstantiateGenericTypes(GenericContext.FromType(this))
+                : null;
+        }
+
+        /// <inheritdoc />
+        public override IEnumerable<TypeSignature> GetDirectlyImplementedInterfaces()
+        {
+            var type = GenericType.Resolve();
+            if (type is null)
+                return Enumerable.Empty<TypeSignature>();
+
+            var context = GenericContext.FromType(this);
+            return type.Interfaces.Select(i => i.Interface!.ToTypeSignature(false).InstantiateGenericTypes(context));
+        }
+
+        /// <inheritdoc />
+        protected override bool IsDirectlyCompatibleWith(TypeSignature other, SignatureComparer comparer)
+        {
+            if (base.IsDirectlyCompatibleWith(other, comparer))
+                return true;
+
+            // Other type must be a generic instance with the same generic base type and type argument count.
+            if (other is not GenericInstanceTypeSignature otherGenericInstance
+                || otherGenericInstance.TypeArguments.Count != TypeArguments.Count
+                || !comparer.Equals(GenericType, otherGenericInstance.GenericType))
+            {
+                return false;
+            }
+
+            // If resolution fails, assume no parameter variance.
+            var genericType = GenericType.Resolve();
+
+            // Check that every type argument is compatible with each other.
+            for (int i = 0; i < TypeArguments.Count; i++)
+            {
+                var variance = genericType?.GenericParameters[i].Attributes & GenericParameterAttributes.VarianceMask;
+
+                bool argumentIsCompatible = variance switch
+                {
+                    GenericParameterAttributes.NonVariant =>
+                        comparer.Equals(TypeArguments[i].StripModifiers(), otherGenericInstance.TypeArguments[i].StripModifiers()),
+                    GenericParameterAttributes.Covariant =>
+                        TypeArguments[i].IsCompatibleWith(otherGenericInstance.TypeArguments[i], comparer),
+                    GenericParameterAttributes.Contravariant =>
+                        otherGenericInstance.TypeArguments[i].IsCompatibleWith(TypeArguments[i], comparer),
+                    _ => throw new ArgumentOutOfRangeException()
+                };
+
+                if (!argumentIsCompatible)
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// <inheritdoc />
+        protected override void WriteContents(in BlobSerializationContext context)
         {
             var writer = context.Writer;
 

@@ -36,24 +36,20 @@ namespace AsmResolver.DotNet.Serialized
         }
 
         /// <inheritdoc />
-        protected override Utf8String? GetName()
-        {
-            return _context.Metadata.TryGetStream<StringsStream>(out var stringsStream)
-                ? stringsStream.GetStringByIndex(_row.Name)
-                : null;
-        }
+        protected override Utf8String? GetName() => _context.StringsStream?.GetStringByIndex(_row.Name);
 
         /// <inheritdoc />
         protected override PropertySignature? GetSignature()
         {
-            if (!_context.Metadata.TryGetStream<BlobStream>(out var blobStream)
+            if (_context.BlobStream is not { } blobStream
                 || !blobStream.TryGetBlobReaderByIndex(_row.Type, out var reader))
             {
                 return _context.BadImageAndReturn<PropertySignature>(
                     $"Invalid signature blob index in property {MetadataToken.ToString()}.");
             }
 
-            return PropertySignature.FromReader(new BlobReadContext(_context), ref reader);
+            var context = new BlobReaderContext(_context);
+            return PropertySignature.FromReader(ref context, ref reader);
         }
 
         /// <inheritdoc />

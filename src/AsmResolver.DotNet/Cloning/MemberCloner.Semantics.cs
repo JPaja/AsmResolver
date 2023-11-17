@@ -17,6 +17,9 @@ namespace AsmResolver.DotNet.Cloning
                 {
                     declaringType.Properties.Add(clonedProperty);
                 }
+                var clonedMember = clonedProperty;
+                _listeners.OnClonedMember(property, clonedMember);
+                _listeners.OnClonedProperty(property, clonedMember);
             }
         }
 
@@ -51,6 +54,9 @@ namespace AsmResolver.DotNet.Cloning
                 {
                     declaringType.Events.Add(clonedEvent);
                 }
+                var clonedMember = clonedEvent;
+                _listeners.OnClonedMember(@event, clonedMember);
+                _listeners.OnClonedEvent(@event, clonedMember);
             }
         }
 

@@ -204,7 +204,9 @@ namespace AsmResolver.PE.File
         /// Gets a value indicating whether the section is readable using a binary stream reader.
         /// </summary>
         [MemberNotNullWhen(true, nameof(Contents))]
-        public bool IsReadable => Contents is IReadableSegment;
+        public bool IsReadable => Contents is VirtualSegment segment
+            ? segment.IsReadable
+            : Contents is IReadableSegment;
 
         /// <inheritdoc />
         public ulong Offset => Contents?.Offset ?? 0;
@@ -216,7 +218,7 @@ namespace AsmResolver.PE.File
         public bool CanUpdateOffsets => true;
 
         /// <inheritdoc />
-        public void UpdateOffsets(ulong newOffset, uint newRva) => Contents?.UpdateOffsets(newOffset, newRva);
+        public void UpdateOffsets(in RelocationParameters parameters) => Contents?.UpdateOffsets(parameters);
 
         /// <inheritdoc />
         public uint GetPhysicalSize() => Contents?.GetPhysicalSize() ?? 0;

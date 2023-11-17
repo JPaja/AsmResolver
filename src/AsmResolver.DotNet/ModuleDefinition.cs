@@ -19,6 +19,7 @@ using AsmResolver.PE.DotNet.Builder;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AsmResolver.PE.File;
 using AsmResolver.PE.File.Headers;
+using AsmResolver.PE.Platforms;
 using AsmResolver.PE.Win32Resources;
 
 namespace AsmResolver.DotNet
@@ -35,24 +36,24 @@ namespace AsmResolver.DotNet
     {
         private static MethodInfo? GetHINSTANCEMethod;
 
-        private readonly LazyVariable<Utf8String?> _name;
-        private readonly LazyVariable<Guid> _mvid;
-        private readonly LazyVariable<Guid> _encId;
-        private readonly LazyVariable<Guid> _encBaseId;
+        private readonly LazyVariable<ModuleDefinition, Utf8String?> _name;
+        private readonly LazyVariable<ModuleDefinition, Guid> _mvid;
+        private readonly LazyVariable<ModuleDefinition, Guid> _encId;
+        private readonly LazyVariable<ModuleDefinition, Guid> _encBaseId;
 
         private IList<TypeDefinition>? _topLevelTypes;
         private IList<AssemblyReference>? _assemblyReferences;
         private IList<CustomAttribute>? _customAttributes;
 
-        private readonly LazyVariable<IManagedEntrypoint?> _managedEntrypoint;
+        private readonly LazyVariable<ModuleDefinition, IManagedEntryPoint?> _managedEntryPoint;
         private IList<ModuleReference>? _moduleReferences;
         private IList<FileReference>? _fileReferences;
         private IList<ManifestResource>? _resources;
         private IList<ExportedType>? _exportedTypes;
         private TokenAllocator? _tokenAllocator;
 
-        private readonly LazyVariable<string> _runtimeVersion;
-        private readonly LazyVariable<IResourceDirectory?> _nativeResources;
+        private readonly LazyVariable<ModuleDefinition, string> _runtimeVersion;
+        private readonly LazyVariable<ModuleDefinition, IResourceDirectory?> _nativeResources;
         private IList<DebugDataEntry>? _debugData;
         private ReferenceImporter? _defaultImporter;
 
@@ -73,7 +74,7 @@ namespace AsmResolver.DotNet
         /// <returns>The module.</returns>
         /// <exception cref="BadImageFormatException">Occurs when the image does not contain a valid .NET metadata directory.</exception>
         public static ModuleDefinition FromBytes(byte[] buffer, ModuleReaderParameters readerParameters) =>
-            FromImage(PEImage.FromBytes(buffer, readerParameters.PEReaderParameters));
+            FromImage(PEImage.FromBytes(buffer, readerParameters.PEReaderParameters), readerParameters);
 
         /// <summary>
         /// Reads a .NET module from the provided input file.
@@ -172,6 +173,8 @@ namespace AsmResolver.DotNet
             var handle = (IntPtr) GetHINSTANCEMethod?.Invoke(null, new object[] { module })!;
             if (handle == IntPtr.Zero)
                 throw new NotSupportedException("The current platform does not support getting the base address of an instance of System.Reflection.Module.");
+            if (handle == (IntPtr) (-1))
+                throw new NotSupportedException("Provided module does not have a module base address.");
 
             // Dynamically loaded modules are in their unmapped form, as opposed to modules loaded normally by the
             // Windows PE loader. They also have a fully qualified name "<Unknown>" or similar.
@@ -265,13 +268,13 @@ namespace AsmResolver.DotNet
         protected ModuleDefinition(MetadataToken token)
             : base(token)
         {
-            _name = new LazyVariable<Utf8String?>(GetName);
-            _mvid = new LazyVariable<Guid>(GetMvid);
-            _encId = new LazyVariable<Guid>(GetEncId);
-            _encBaseId = new LazyVariable<Guid>(GetEncBaseId);
-            _managedEntrypoint = new LazyVariable<IManagedEntrypoint?>(GetManagedEntrypoint);
-            _runtimeVersion = new LazyVariable<string>(GetRuntimeVersion);
-            _nativeResources = new LazyVariable<IResourceDirectory?>(GetNativeResources);
+            _name = new LazyVariable<ModuleDefinition, Utf8String?>(x => x.GetName());
+            _mvid = new LazyVariable<ModuleDefinition, Guid>(x => x.GetMvid());
+            _encId = new LazyVariable<ModuleDefinition, Guid>(x => x.GetEncId());
+            _encBaseId = new LazyVariable<ModuleDefinition, Guid>(x => x.GetEncBaseId());
+            _managedEntryPoint = new LazyVariable<ModuleDefinition, IManagedEntryPoint?>(x => x.GetManagedEntryPoint());
+            _runtimeVersion = new LazyVariable<ModuleDefinition, string>(x => x.GetRuntimeVersion());
+            _nativeResources = new LazyVariable<ModuleDefinition, IResourceDirectory?>(x => x.GetNativeResources());
             Attributes = DotNetDirectoryFlags.ILOnly;
         }
 
@@ -281,7 +284,19 @@ namespace AsmResolver.DotNet
         /// Defines a new .NET module that references mscorlib version 4.0.0.0.
         /// </summary>
         /// <param name="name">The name of the module.</param>
+        /// <remarks>
+        /// This constructor co-exists with the Utf8String overload for backwards compatibility.
+        /// </remarks>
         public ModuleDefinition(string? name)
+            : this((Utf8String?) name)
+        {
+        }
+
+        /// <summary>
+        /// Defines a new .NET module that references mscorlib version 4.0.0.0.
+        /// </summary>
+        /// <param name="name">The name of the module.</param>
+        public ModuleDefinition(Utf8String? name)
             : this(new MetadataToken(TableIndex.Module, 0))
         {
             Name = name;
@@ -290,7 +305,7 @@ namespace AsmResolver.DotNet
             AssemblyReferences.Add((AssemblyReference)CorLibTypeFactory.CorLibScope);
             MetadataResolver = new DefaultMetadataResolver(new DotNetFrameworkAssemblyResolver());
 
-            TopLevelTypes.Add(new TypeDefinition(null, "<Module>", 0));
+            TopLevelTypes.Add(new TypeDefinition(null, TypeDefinition.ModuleTypeName, 0));
         }
 
         /// <summary>
@@ -311,7 +326,7 @@ namespace AsmResolver.DotNet
             OriginalTargetRuntime = DetectTargetRuntime();
             MetadataResolver = new DefaultMetadataResolver(CreateAssemblyResolver(UncachedFileService.Instance));
 
-            TopLevelTypes.Add(new TypeDefinition(null, "<Module>", 0));
+            TopLevelTypes.Add(new TypeDefinition(null, TypeDefinition.ModuleTypeName, 0));
         }
 
         /// <summary>
@@ -370,8 +385,8 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public Utf8String? Name
         {
-            get => _name.Value;
-            set => _name.Value = value;
+            get => _name.GetValue(this);
+            set => _name.SetValue(value);
         }
 
         string? INameProvider.Name => Name;
@@ -402,8 +417,8 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public Guid Mvid
         {
-            get => _mvid.Value;
-            set => _mvid.Value = value;
+            get => _mvid.GetValue(this);
+            set => _mvid.SetValue(value);
         }
 
         /// <summary>
@@ -414,8 +429,8 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public Guid EncId
         {
-            get => _encId.Value;
-            set => _encId.Value = value;
+            get => _encId.GetValue(this);
+            set => _encId.SetValue(value);
         }
 
         /// <summary>
@@ -426,8 +441,8 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public Guid EncBaseId
         {
-            get => _encBaseId.Value;
-            set => _encBaseId.Value = value;
+            get => _encBaseId.GetValue(this);
+            set => _encBaseId.SetValue(value);
         }
 
         /// <summary>
@@ -494,13 +509,13 @@ namespace AsmResolver.DotNet
         }
 
         /// <summary>
-        /// Gets or sets a value indicating whether the .NET module has a native entrypoint or not.
+        /// Gets or sets a value indicating whether the .NET module has a native entry point or not.
         /// </summary>
-        public bool HasNativeEntrypoint
+        public bool HasNativeEntryPoint
         {
-            get => (Attributes & DotNetDirectoryFlags.NativeEntrypoint) != 0;
-            set => Attributes = (Attributes & ~DotNetDirectoryFlags.NativeEntrypoint)
-                                | (value ? DotNetDirectoryFlags.NativeEntrypoint : 0);
+            get => (Attributes & DotNetDirectoryFlags.NativeEntryPoint) != 0;
+            set => Attributes = (Attributes & ~DotNetDirectoryFlags.NativeEntryPoint)
+                                | (value ? DotNetDirectoryFlags.NativeEntryPoint : 0);
         }
 
         /// <summary>
@@ -574,7 +589,7 @@ namespace AsmResolver.DotNet
         {
             get;
             set;
-        } = OptionalHeaderMagic.Pe32;
+        } = OptionalHeaderMagic.PE32;
 
         /// <summary>
         /// Gets or sets the subsystem to use when running the underlying portable executable (PE) file.
@@ -621,8 +636,8 @@ namespace AsmResolver.DotNet
         /// </summary>
         public string RuntimeVersion
         {
-            get => _runtimeVersion.Value;
-            set => _runtimeVersion.Value = value;
+            get => _runtimeVersion.GetValue(this);
+            set => _runtimeVersion.SetValue(value);
         }
 
         /// <summary>
@@ -631,8 +646,8 @@ namespace AsmResolver.DotNet
         /// </summary>
         public IResourceDirectory? NativeResourceDirectory
         {
-            get => _nativeResources.Value;
-            set => _nativeResources.Value = value;
+            get => _nativeResources.GetValue(this);
+            set => _nativeResources.SetValue(value);
         }
 
         /// <summary>
@@ -744,22 +759,22 @@ namespace AsmResolver.DotNet
         }
 
         /// <summary>
-        /// Gets or sets the managed method that is invoked when the .NET module is initialized.
+        /// Gets or sets the managed method that is invoked after the .NET module is loaded and initialized.
         /// </summary>
-        public MethodDefinition? ManagedEntrypointMethod
+        public MethodDefinition? ManagedEntryPointMethod
         {
-            get => ManagedEntrypoint as MethodDefinition;
-            set => ManagedEntrypoint = value;
+            get => ManagedEntryPoint as MethodDefinition;
+            set => ManagedEntryPoint = value;
         }
 
         /// <summary>
-        /// Gets or sets the managed entrypoint that is invoked when the .NET module is initialized. This is either a
-        /// method, or a reference to a secondary module containing the entrypoint method.
+        /// Gets or sets the managed entry point that is invoked when the .NET module is initialized. This is either a
+        /// method, or a reference to a secondary module containing the entry point method.
         /// </summary>
-        public IManagedEntrypoint? ManagedEntrypoint
+        public IManagedEntryPoint? ManagedEntryPoint
         {
-            get => _managedEntrypoint.Value;
-            set => _managedEntrypoint.Value = value;
+            get => _managedEntryPoint.GetValue(this);
+            set => _managedEntryPoint.SetValue(value);
         }
 
         /// <summary>
@@ -776,9 +791,32 @@ namespace AsmResolver.DotNet
         }
 
         /// <summary>
+        /// Determines whether the module is loaded as a 32-bit process.
+        /// </summary>
+        /// <returns>
+        /// <c>true</c> if the module is loaded as a 32-bit process, <c>false</c> if it is loaded as a 64-bit process.
+        /// </returns>
+        public bool IsLoadedAs32Bit() => IsLoadedAs32Bit(false, true);
+
+        /// <summary>
+        /// Determines whether the module is loaded as a 32-bit process.
+        /// </summary>
+        /// <param name="assume32BitSystem"><c>true</c> if a 32-bit system should be assumed.</param>
+        /// <param name="canLoadAs32Bit"><c>true</c> if the application can be loaded as a 32-bit process.</param>
+        /// <returns>
+        /// <c>true</c> if the module is loaded as a 32-bit process, <c>false</c> if it is loaded as a 64-bit process.
+        /// </returns>
+        public bool IsLoadedAs32Bit(bool assume32BitSystem, bool canLoadAs32Bit)
+        {
+            // Assume 32-bit if platform is unknown.
+            return Platform.TryGet(MachineType, out var platform)
+                   && Attributes.IsLoadedAs32Bit(platform, assume32BitSystem, canLoadAs32Bit);
+        }
+
+        /// <summary>
         /// Looks up a member by its metadata token.
         /// </summary>
-        /// <param name="token">The token of the member to lookup.</param>
+        /// <param name="token">The token of the member to look up.</param>
         /// <returns>The member.</returns>
         /// <exception cref="InvalidOperationException">
         /// Occurs when the module does not support looking up members by its token.
@@ -790,9 +828,27 @@ namespace AsmResolver.DotNet
             throw new InvalidOperationException("Cannot lookup members by tokens from a non-serialized module.");
 
         /// <summary>
+        /// Looks up a member by its metadata token, and casts it to the provided metadata member type.
+        /// </summary>
+        /// <param name="token">The token of the member to look up.</param>
+        /// <typeparam name="T">The type of member to look up.</typeparam>
+        /// <returns>The casted member.</returns>
+        /// <exception cref="InvalidOperationException">
+        /// Occurs when the module does not support looking up members by its token.
+        /// </exception>
+        /// <exception cref="NotSupportedException">
+        /// Occurs when a metadata token indexes a table that cannot be converted to a metadata member.
+        /// </exception>
+        public T LookupMember<T>(MetadataToken token)
+            where T : class, IMetadataMember
+        {
+            return (T) LookupMember(token);
+        }
+
+        /// <summary>
         /// Attempts to look up a member by its metadata token.
         /// </summary>
-        /// <param name="token">The token of the member to lookup.</param>
+        /// <param name="token">The token of the member to look up.</param>
         /// <param name="member">The member, or <c>null</c> if the lookup failed.</param>
         /// <returns><c>true</c> if the member was successfully looked up, false otherwise.</returns>
         public virtual bool TryLookupMember(MetadataToken token, [NotNullWhen(true)] out IMetadataMember? member)
@@ -802,9 +858,29 @@ namespace AsmResolver.DotNet
         }
 
         /// <summary>
+        /// Attempts to look up a member by its metadata token, and cast it to the specified metadata member type.
+        /// </summary>
+        /// <param name="token">The token of the member to look up.</param>
+        /// <param name="member">The member, or <c>null</c> if the lookup failed.</param>
+        /// <typeparam name="T">The type of member to look up.</typeparam>
+        /// <returns><c>true</c> if the member was successfully looked up and of the correct type, false otherwise.</returns>
+        public bool TryLookupMember<T>(MetadataToken token, [NotNullWhen((true))] out T? member)
+            where T : class, IMetadataMember
+        {
+            if (TryLookupMember(token, out var resolved) && resolved is T casted)
+            {
+                member = casted;
+                return true;
+            }
+
+            member = null;
+            return false;
+        }
+
+        /// <summary>
         /// Looks up a user string by its string token.
         /// </summary>
-        /// <param name="token">The token of the string to lookup.</param>
+        /// <param name="token">The token of the string to look up.</param>
         /// <returns>The member.</returns>
         /// <exception cref="InvalidOperationException">
         /// Occurs when the module does not support looking up string by its token.
@@ -901,7 +977,19 @@ namespace AsmResolver.DotNet
         /// Obtains the global scope type of the .NET module.
         /// </summary>
         /// <returns>The module type.</returns>
-        public TypeDefinition? GetModuleType() => TopLevelTypes.Count > 0 ? TopLevelTypes[0] : null;
+        public TypeDefinition? GetModuleType()
+        {
+            if (TopLevelTypes.Count == 0)
+                return null;
+
+            var firstType = TopLevelTypes[0];
+
+            // Only .NET Framework allows the module type to be renamed to something else.
+            if (!OriginalTargetRuntime.IsNetFramework && !firstType.IsTypeOfUtf8(null, TypeDefinition.ModuleTypeName))
+                return null;
+
+            return firstType;
+        }
 
         /// <summary>
         /// Obtains or creates the global scope type of the .NET module.
@@ -909,13 +997,15 @@ namespace AsmResolver.DotNet
         /// <returns>The module type.</returns>
         public TypeDefinition GetOrCreateModuleType()
         {
-            if (TopLevelTypes.Count == 0 || TopLevelTypes[0].Name != "<Module>")
+            var moduleType = GetModuleType();
+
+            if (moduleType is null)
             {
-                var moduleType = new TypeDefinition(null, "<Module>", 0);
+                moduleType = new TypeDefinition(null, TypeDefinition.ModuleTypeName, 0);
                 TopLevelTypes.Insert(0, moduleType);
             }
 
-            return TopLevelTypes[0];
+            return moduleType;
         }
 
         /// <summary>
@@ -1036,13 +1126,13 @@ namespace AsmResolver.DotNet
         protected virtual string GetRuntimeVersion() => KnownRuntimeVersions.Clr40;
 
         /// <summary>
-        /// Obtains the managed entrypoint of this module.
+        /// Obtains the managed entry point of this module.
         /// </summary>
-        /// <returns>The entrypoint.</returns>
+        /// <returns>The entry point.</returns>
         /// <remarks>
-        /// This method is called upon initialization of the <see cref="ManagedEntrypoint"/> property.
+        /// This method is called upon initialization of the <see cref="ManagedEntryPoint"/> property.
         /// </remarks>
-        protected virtual IManagedEntrypoint? GetManagedEntrypoint() => null;
+        protected virtual IManagedEntryPoint? GetManagedEntryPoint() => null;
 
         /// <summary>
         /// Obtains the native win32 resources directory of the underlying PE image (if available).
@@ -1105,14 +1195,17 @@ namespace AsmResolver.DotNet
                     when string.IsNullOrEmpty(DotNetCorePathProvider.DefaultInstallationPath):
                     resolver = new DotNetFrameworkAssemblyResolver(fileService);
                     break;
+
                 case DotNetRuntimeInfo.NetStandard
                     when DotNetCorePathProvider.Default.TryGetLatestStandardCompatibleVersion(
                         runtime.Version, out var coreVersion):
                     resolver = new DotNetCoreAssemblyResolver(fileService, coreVersion);
                     break;
+
                 case DotNetRuntimeInfo.NetCoreApp:
                     resolver = new DotNetCoreAssemblyResolver(fileService, runtime.Version);
                     break;
+
                 default:
                     resolver = new DotNetFrameworkAssemblyResolver(fileService);
                     break;
@@ -1218,25 +1311,55 @@ namespace AsmResolver.DotNet
         /// </summary>
         /// <returns>IPEImage built using <see cref="ManagedPEImageBuilder"/> by default</returns>
         /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
-        public IPEImage ToPEImage() => ToPEImage(new ManagedPEImageBuilder());
+        public IPEImage ToPEImage() => ToPEImage(new ManagedPEImageBuilder(), true);
 
         /// <summary>
         /// Rebuilds the .NET module to a portable executable file and returns the IPEImage.
         /// </summary>
         /// <param name="imageBuilder">The engine to use for reconstructing a PE image.</param>
         /// <returns>IPEImage built by the specified IPEImageBuilder</returns>
-        /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
-        public IPEImage ToPEImage(IPEImageBuilder imageBuilder)
+        /// <exception cref="AggregateException">
+        /// Occurs when the construction of the image threw exceptions, and the used error listener is an instance of
+        /// a <see cref="DiagnosticBag"/>.
+        /// </exception>
+        /// <exception cref="MetadataBuilderException">
+        /// Occurs when the construction of the PE image failed completely.
+        /// </exception>
+        public IPEImage ToPEImage(IPEImageBuilder imageBuilder) => ToPEImage(imageBuilder, true);
+
+        /// <summary>
+        /// Rebuilds the .NET module to a portable executable file and returns the IPEImage.
+        /// </summary>
+        /// <param name="imageBuilder">The engine to use for reconstructing a PE image.</param>
+        /// <param name="throwOnNonFatalError">
+        /// <c>true</c> if non-fatal errors should be thrown as an exception, <c>false</c> otherwise.
+        /// </param>
+        /// <returns>IPEImage built by the specified IPEImageBuilder</returns>
+        /// <exception cref="AggregateException">
+        /// Occurs when the construction of the image threw exceptions, and the used error listener is an instance of
+        /// a <see cref="DiagnosticBag"/>.
+        /// </exception>
+        /// <exception cref="MetadataBuilderException">
+        /// Occurs when the construction of the PE image failed completely.
+        /// </exception>
+        public IPEImage ToPEImage(IPEImageBuilder imageBuilder, bool throwOnNonFatalError)
         {
             var result = imageBuilder.CreateImage(this);
-            if (result.DiagnosticBag.HasErrors)
+
+            // If the error listener is a diagnostic bag, we can pull out the exceptions that were thrown.
+            if (result.ErrorListener is DiagnosticBag {HasErrors: true} diagnosticBag && throwOnNonFatalError)
             {
                 throw new AggregateException(
                     "Construction of the PE image failed with one or more errors.",
-                    result.DiagnosticBag.Exceptions);
+                    diagnosticBag.Exceptions);
             }
 
-            return result.ConstructedImage!;
+            // If we still failed but we don't have special handling for the provided error listener, just throw a
+            // simple exception instead.
+            if (result.HasFailed)
+                throw new MetadataBuilderException("Construction of the PE image failed.");
+
+            return result.ConstructedImage;
         }
     }
  }

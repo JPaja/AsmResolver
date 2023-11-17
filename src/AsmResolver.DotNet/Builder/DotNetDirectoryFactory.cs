@@ -1,10 +1,13 @@
 using System;
+using System.Linq;
 using AsmResolver.DotNet.Builder.Discovery;
 using AsmResolver.DotNet.Builder.Metadata;
 using AsmResolver.DotNet.Code;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Code.Native;
+using AsmResolver.DotNet.Serialized;
 using AsmResolver.PE.DotNet;
+using AsmResolver.PE.DotNet.Metadata;
 using AsmResolver.PE.DotNet.Metadata.Blob;
 using AsmResolver.PE.DotNet.Metadata.Guid;
 using AsmResolver.PE.DotNet.Metadata.Strings;
@@ -73,13 +76,13 @@ namespace AsmResolver.DotNet.Builder
         public virtual DotNetDirectoryBuildResult CreateDotNetDirectory(
             ModuleDefinition module,
             INativeSymbolsProvider symbolsProvider,
-            DiagnosticBag diagnosticBag)
+            IErrorListener errorListener)
         {
             // Find all members in the module.
             var discoveryResult = DiscoverMemberDefinitionsInModule(module);
 
             // Creat new .NET dir buffer.
-            var buffer = CreateDotNetDirectoryBuffer(module, symbolsProvider, diagnosticBag);
+            var buffer = CreateDotNetDirectoryBuffer(module, symbolsProvider, errorListener);
             buffer.DefineModule(module);
 
             // When specified, import existing AssemblyRef, ModuleRef, TypeRef and MemberRef prior to adding any other
@@ -91,11 +94,15 @@ namespace AsmResolver.DotNet.Builder
 
             // All types defs and refs are added to the buffer at this point. We can therefore safely start adding
             // TypeSpecs if they need to be preserved:
-            ImportTypeSpecsAndMemberRefsIfSpecified(module, buffer);
+            ImportTypeSpecsIfSpecified(module, buffer);
 
-            // Define all members in the added types.
-            buffer.DefineFields(discoveryResult.Fields);
+            // We need to define method definitions before member references, since member references can have method
+            // definitions in their parent.
             buffer.DefineMethods(discoveryResult.Methods);
+            ImportMemberRefsIfSpecified(module, buffer);
+
+            // Define all remaining members in the added types.
+            buffer.DefineFields(discoveryResult.Fields);
             buffer.DefineProperties(discoveryResult.Properties);
             buffer.DefineEvents(discoveryResult.Events);
             buffer.DefineParameters(discoveryResult.Parameters);
@@ -111,6 +118,11 @@ namespace AsmResolver.DotNet.Builder
             if (module.Assembly?.ManifestModule == module)
                 buffer.DefineAssembly(module.Assembly);
 
+            // Add resources (if any).
+            buffer.DefineManifestResources(
+                module.Resources,
+                (MetadataBuilderFlags & MetadataBuilderFlags.NoResourceDataDeduplication) == 0);
+
             // Finalize module.
             buffer.FinalizeModule(module);
 
@@ -122,7 +134,16 @@ namespace AsmResolver.DotNet.Builder
             else if ((module.Attributes & DotNetDirectoryFlags.StrongNameSigned) != 0)
                 buffer.StrongNameSize = 0x80;
 
-            return buffer.CreateDirectory();
+            var result = buffer.CreateDirectory();
+
+            // If we need to preserve streams or stream order, apply the shifts accordingly.
+            if (module is SerializedModuleDefinition serializedModule
+                && (MetadataBuilderFlags & (MetadataBuilderFlags.PreserveUnknownStreams | MetadataBuilderFlags.PreserveStreamOrder)) != 0)
+            {
+                ReorderMetadataStreams(serializedModule, result.Directory.Metadata!);
+            }
+
+            return result;
         }
 
         private MemberDiscoveryResult DiscoverMemberDefinitionsInModule(ModuleDefinition module)
@@ -148,10 +169,10 @@ namespace AsmResolver.DotNet.Builder
         private DotNetDirectoryBuffer CreateDotNetDirectoryBuffer(
             ModuleDefinition module,
             INativeSymbolsProvider symbolsProvider,
-            DiagnosticBag diagnosticBag)
+            IErrorListener errorListener)
         {
             var metadataBuffer = CreateMetadataBuffer(module);
-            return new DotNetDirectoryBuffer(module, MethodBodySerializer, symbolsProvider, metadataBuffer, diagnosticBag);
+            return new DotNetDirectoryBuffer(module, MethodBodySerializer, symbolsProvider, metadataBuffer, errorListener);
         }
 
         private IMetadataBuffer CreateMetadataBuffer(ModuleDefinition module)
@@ -199,9 +220,6 @@ namespace AsmResolver.DotNet.Builder
 
         private void ImportBasicTablesIfSpecified(ModuleDefinition module, DotNetDirectoryBuffer buffer)
         {
-            if (module.DotNetDirectory is null)
-                return;
-
             // NOTE: The order of this table importing is crucial.
             //
             // Assembly refs should always be imported prior to importing type refs, which should be imported before
@@ -228,14 +246,17 @@ namespace AsmResolver.DotNet.Builder
             }
         }
 
-        private void ImportTypeSpecsAndMemberRefsIfSpecified(ModuleDefinition module, DotNetDirectoryBuffer buffer)
+        private void ImportTypeSpecsIfSpecified(ModuleDefinition module, DotNetDirectoryBuffer buffer)
         {
             if ((MetadataBuilderFlags & MetadataBuilderFlags.PreserveTypeSpecificationIndices) != 0)
             {
                 ImportTables<TypeSpecification>(module, TableIndex.TypeSpec,
                     s => buffer.AddTypeSpecification(s, true));
             }
+        }
 
+        private void ImportMemberRefsIfSpecified(ModuleDefinition module, DotNetDirectoryBuffer buffer)
+        {
             if ((MetadataBuilderFlags & MetadataBuilderFlags.PreserveMemberReferenceIndices) != 0)
             {
                 ImportTables<MemberReference>(module, TableIndex.MemberRef,
@@ -245,9 +266,6 @@ namespace AsmResolver.DotNet.Builder
 
         private void ImportRemainingTablesIfSpecified(ModuleDefinition module, DotNetDirectoryBuffer buffer)
         {
-            if (module.DotNetDirectory is null)
-                return;
-
             if ((MetadataBuilderFlags & MetadataBuilderFlags.PreserveStandAloneSignatureIndices) != 0)
             {
                 ImportTables<StandAloneSignature>(module, TableIndex.StandAloneSig,
@@ -264,16 +282,72 @@ namespace AsmResolver.DotNet.Builder
         private static void ImportTables<TMember>(ModuleDefinition module, TableIndex tableIndex,
             Func<TMember, MetadataToken> importAction)
         {
-            int count = module.DotNetDirectory!.Metadata
-                !.GetStream<TablesStream>()
+            int count = module.DotNetDirectory?.Metadata?
+                .GetStream<TablesStream>()
                 .GetTable(tableIndex)
-                .Count;
+                .Count ?? 0;
 
             for (uint rid = 1; rid <= count; rid++)
                 importAction((TMember) module.LookupMember(new MetadataToken(tableIndex, rid)));
 
             foreach (var member in module.TokenAllocator.GetAssignees(tableIndex))
                 importAction((TMember) member);
+        }
+
+        private void ReorderMetadataStreams(SerializedModuleDefinition serializedModule, IMetadata newMetadata)
+        {
+            IMetadataStream? GetStreamOrNull<TStream>()
+                where TStream : class, IMetadataStream
+            {
+                return newMetadata.TryGetStream(out TStream? stream)
+                    ? stream
+                    : null;
+            }
+
+            var readerContext = serializedModule.ReaderContext;
+            var streamIndices = new (int Index, IMetadataStream? Stream)[]
+            {
+                (readerContext.TablesStreamIndex, GetStreamOrNull<TablesStream>()),
+                (readerContext.BlobStreamIndex, GetStreamOrNull<BlobStream>()),
+                (readerContext.GuidStreamIndex, GetStreamOrNull<GuidStream>()),
+                (readerContext.StringsStreamIndex, GetStreamOrNull<StringsStream>()),
+                (readerContext.UserStringsStreamIndex, GetStreamOrNull<UserStringsStream>()),
+            };
+
+            if ((MetadataBuilderFlags & MetadataBuilderFlags.PreserveUnknownStreams) != 0)
+            {
+                var originalStreams = serializedModule.DotNetDirectory.Metadata!.Streams;
+
+                if ((MetadataBuilderFlags & MetadataBuilderFlags.PreserveStreamOrder) != 0)
+                {
+                    newMetadata.Streams.Clear();
+
+                    for (int i = 0; i < originalStreams.Count; i++)
+                    {
+                        var entry = streamIndices.FirstOrDefault(x => x.Index == i);
+                        newMetadata.Streams.Insert(i, entry.Stream ?? originalStreams[i]);
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < originalStreams.Count; i++)
+                    {
+                        if (streamIndices.All(x => x.Index != i))
+                            newMetadata.Streams.Add(originalStreams[i]);
+                    }
+                }
+            }
+            else if ((MetadataBuilderFlags & MetadataBuilderFlags.PreserveStreamOrder) != 0)
+            {
+                Array.Sort(streamIndices, (a, b) => a.Index.CompareTo(b.Index));
+                newMetadata.Streams.Clear();
+
+                for (int i = 0; i < streamIndices.Length; i++)
+                {
+                    if (streamIndices[i].Stream is { } stream)
+                        newMetadata.Streams.Add(stream);
+                }
+            }
         }
     }
 }

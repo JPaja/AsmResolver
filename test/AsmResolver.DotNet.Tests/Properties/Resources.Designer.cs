@@ -171,6 +171,83 @@ namespace AsmResolver.DotNet.Tests.Properties {
             }
         }
 
+        public static byte[] HelloWorld_DoubleBlobStream {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_DoubleBlobStream", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] HelloWorld_DoubleBlobStream_EnC {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_DoubleBlobStream_EnC", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] HelloWorld_DoubleGuidStream {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_DoubleGuidStream", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] HelloWorld_DoubleGuidStream_EnC {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_DoubleGuidStream_EnC", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] HelloWorld_DoubleStringsStream {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_DoubleStringsStream", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] HelloWorld_DoubleStringsStream_EnC {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_DoubleStringsStream_EnC", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] HelloWorld_DoubleUserStringsStream {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_DoubleUserStringsStream", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] HelloWorld_DoubleUserStringsStream_EnC {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_DoubleUserStringsStream_EnC", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] HelloWorld_VirtualSegment {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_VirtualSegment", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] HelloWorld_IntPtrFieldRva_X86 {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_IntPtrFieldRva_X86", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] HelloWorld_IntPtrFieldRva_X64 {
+            get {
+                object obj = ResourceManager.GetObject("HelloWorld_IntPtrFieldRva_X64", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
         public static byte[] Assembly1_Forwarder {
             get {
                 object obj = ResourceManager.GetObject("Assembly1_Forwarder", resourceCulture);
@@ -272,6 +349,69 @@ namespace AsmResolver.DotNet.Tests.Properties {
         public static byte[] MyLibrary_X64 {
             get {
                 object obj = ResourceManager.GetObject("MyLibrary_X64", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] ModuleCctorAbsentNet6 {
+            get {
+                object obj = ResourceManager.GetObject("ModuleCctorAbsentNet6", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] ModuleCctorLookalikeNet6 {
+            get {
+                object obj = ResourceManager.GetObject("ModuleCctorLookalikeNet6", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] ModuleCctorNet6 {
+            get {
+                object obj = ResourceManager.GetObject("ModuleCctorNet6", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] ModuleCctorNetFramework {
+            get {
+                object obj = ResourceManager.GetObject("ModuleCctorNetFramework", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] ArgListTest {
+            get {
+                object obj = ResourceManager.GetObject("ArgListTest", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] TypeRefModuleScope {
+            get {
+                object obj = ResourceManager.GetObject("TypeRefModuleScope", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] TypeRefNullScope_CurrentModule {
+            get {
+                object obj = ResourceManager.GetObject("TypeRefNullScope_CurrentModule", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] TypeRefNullScope_ExportedType {
+            get {
+                object obj = ResourceManager.GetObject("TypeRefNullScope_ExportedType", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        public static byte[] DupResource {
+            get {
+                object obj = ResourceManager.GetObject("DupResource", resourceCulture);
                 return ((byte[])(obj));
             }
         }

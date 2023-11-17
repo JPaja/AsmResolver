@@ -30,20 +30,12 @@ namespace AsmResolver.DotNet
             get;
         }
 
-        private static void AssertTypeIsValid(ITypeDefOrRef? type)
-        {
-            if (type is null)
-                throw new ArgumentNullException(nameof(type));
-            if (type.Scope is null)
-                throw new ArgumentException("Cannot import types that are not added to a module.");
-        }
-
         /// <summary>
         /// Imports a resolution scope.
         /// </summary>
         /// <param name="scope">The resolution scope to import.</param>
         /// <returns>The imported resolution scope.</returns>
-        public IResolutionScope ImportScope(IResolutionScope? scope)
+        public IResolutionScope ImportScope(IResolutionScope scope)
         {
             if (scope is null)
                 throw new ArgumentNullException(nameof(scope));
@@ -181,14 +173,16 @@ namespace AsmResolver.DotNet
         /// <returns>The imported type.</returns>
         protected virtual ITypeDefOrRef ImportType(TypeDefinition type)
         {
-            AssertTypeIsValid(type);
-
+            if (type is null)
+                throw new ArgumentNullException(nameof(type));
             if (type.IsImportedInModule(TargetModule))
                 return type;
+            if (((ITypeDescriptor) type).Scope is not { } scope)
+                throw new ArgumentException("Cannot import a type that has not been added to a module.");
 
             return new TypeReference(
                 TargetModule,
-                ImportScope(((ITypeDescriptor) type).Scope),
+                ImportScope(scope),
                 type.Namespace,
                 type.Name);
         }
@@ -200,12 +194,18 @@ namespace AsmResolver.DotNet
         /// <returns>The imported type.</returns>
         protected virtual ITypeDefOrRef ImportType(TypeReference type)
         {
-            AssertTypeIsValid(type);
-
+            if (type is null)
+                throw new ArgumentNullException(nameof(type));
             if (type.IsImportedInModule(TargetModule))
                 return type;
 
-            return new TypeReference(TargetModule, ImportScope(type.Scope!), type.Namespace, type.Name);
+            return new TypeReference(
+                TargetModule,
+                type.Scope is not null
+                    ? ImportScope(type.Scope)
+                    : null,
+                type.Namespace,
+                type.Name);
         }
 
         /// <summary>
@@ -215,7 +215,8 @@ namespace AsmResolver.DotNet
         /// <returns>The imported type.</returns>
         protected virtual ITypeDefOrRef ImportType(TypeSpecification type)
         {
-            AssertTypeIsValid(type);
+            if (type is null)
+                throw new ArgumentNullException(nameof(type));
             if (type.Signature is null)
                 throw new ArgumentNullException(nameof(type));
 
@@ -315,10 +316,18 @@ namespace AsmResolver.DotNet
             if (corlibType != null)
                 return corlibType;
 
-            var reference = new TypeReference(TargetModule,
-                ImportAssembly(new ReflectionAssemblyDescriptor(TargetModule, type.Assembly.GetName())),
-                type.Namespace,
-                type.Name);
+            TypeReference reference;
+
+            if (type.IsNested)
+            {
+                var scope = (IResolutionScope) ImportType(type.DeclaringType!);
+                reference = new TypeReference(TargetModule, scope, null, type.Name);
+            }
+            else
+            {
+                var scope = ImportAssembly(new ReflectionAssemblyDescriptor(TargetModule, type.Assembly.GetName()));
+                reference = new TypeReference(TargetModule, scope, type.Namespace, type.Name);
+            }
 
             return new TypeDefOrRefSignature(reference, type.IsValueType);
         }
@@ -492,19 +501,32 @@ namespace AsmResolver.DotNet
         /// </summary>
         /// <param name="method">The method to import.</param>
         /// <returns>The imported method.</returns>
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Calls System.Reflection.Module.ResolveMethod(int)")]
         public virtual IMethodDescriptor ImportMethod(MethodBase method)
         {
             if (method is null)
                 throw new ArgumentNullException(nameof(method));
 
+            // We need to create a method spec if this method is a generic instantiation.
             if (method.IsGenericMethod && !method.IsGenericMethodDefinition)
                 return ImportGenericMethod((MethodInfo) method);
+
+            // Test whether we have a declaring type.
+            var originalDeclaringType = method.DeclaringType;
+            if (originalDeclaringType is null)
+                throw new ArgumentException("Method's declaring type is null.");
+
+            // System.Reflection substitutes all type parameters in the MethodInfo instance with their concrete
+            // arguments if the declaring type is a generic instantiation. However in metadata, we need the original
+            // parameter references. Thus, resolve the original method info first if required.
+            if (originalDeclaringType.IsGenericType && !originalDeclaringType.IsGenericTypeDefinition)
+                method = method.Module.ResolveMethod(method.MetadataToken)!;
 
             var returnType = method is MethodInfo info
                 ? ImportTypeSignature(info.ReturnType)
                 : TargetModule.CorLibTypeFactory.Void;
 
-            var parameters = method.DeclaringType is { IsConstructedGenericType: true }
+            var parameters = originalDeclaringType is { IsConstructedGenericType: true }
                 ? method.Module.ResolveMethod(method.MetadataToken)!.GetParameters()
                 : method.GetParameters();
 
@@ -514,14 +536,19 @@ namespace AsmResolver.DotNet
 
             var result = new MethodSignature(
                 method.IsStatic ? 0 : CallingConventionAttributes.HasThis,
-                returnType, parameterTypes);
+                returnType,
+                parameterTypes);
 
-            if (method.DeclaringType == null)
-                throw new ArgumentException("Method's declaring type is null.");
+            if (method.IsGenericMethodDefinition)
+            {
+                result.IsGeneric = true;
+                result.GenericParameterCount = method.GetGenericArguments().Length;
+            }
 
-            return new MemberReference(ImportType(method.DeclaringType), method.Name, result);
+            return new MemberReference(ImportType(originalDeclaringType), method.Name, result);
         }
 
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Calls AsmResolver.DotNet.ReferenceImporter.ImportMethod(System.Reflection.MethodBase)")]
         private IMethodDescriptor ImportGenericMethod(MethodInfo method)
         {
             var memberRef = (IMethodDefOrRef) ImportMethod(method.GetGenericMethodDefinition());
@@ -576,6 +603,7 @@ namespace AsmResolver.DotNet
         /// <param name="field">The field to import.</param>
         /// <returns>The imported field.</returns>
         /// <exception cref="ArgumentException">Occurs when a field is not added to a type.</exception>
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Calls System.Reflection.Module.ResolveField(int)")]
         public MemberReference ImportField(FieldInfo field)
         {
             if (field is null)

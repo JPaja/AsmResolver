@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Linq;
 using System.Threading;
 using AsmResolver.Collections;
 using AsmResolver.DotNet.Code;
@@ -9,6 +8,8 @@ using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Code.Native;
 using AsmResolver.DotNet.Collections;
 using AsmResolver.DotNet.Signatures;
+using AsmResolver.DotNet.Signatures.Types;
+using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AsmResolver.PE.DotNet.Metadata.Tables.Rows;
 
@@ -26,15 +27,15 @@ namespace AsmResolver.DotNet
         IHasGenericParameters,
         IMemberForwarded,
         IHasSecurityDeclaration,
-        IManagedEntrypoint
+        IManagedEntryPoint
     {
-        private readonly LazyVariable<Utf8String?> _name;
-        private readonly LazyVariable<TypeDefinition?> _declaringType;
-        private readonly LazyVariable<MethodSignature?> _signature;
-        private readonly LazyVariable<MethodBody?> _methodBody;
-        private readonly LazyVariable<ImplementationMap?> _implementationMap;
-        private readonly LazyVariable<MethodSemantics?> _semantics;
-        private readonly LazyVariable<UnmanagedExportInfo?> _exportInfo;
+        private readonly LazyVariable<MethodDefinition, Utf8String?> _name;
+        private readonly LazyVariable<MethodDefinition, TypeDefinition?> _declaringType;
+        private readonly LazyVariable<MethodDefinition, MethodSignature?> _signature;
+        private readonly LazyVariable<MethodDefinition, MethodBody?> _methodBody;
+        private readonly LazyVariable<MethodDefinition, ImplementationMap?> _implementationMap;
+        private readonly LazyVariable<MethodDefinition, MethodSemantics?> _semantics;
+        private readonly LazyVariable<MethodDefinition, UnmanagedExportInfo?> _exportInfo;
         private IList<ParameterDefinition>? _parameterDefinitions;
         private ParameterCollection? _parameters;
         private IList<CustomAttribute>? _customAttributes;
@@ -48,13 +49,13 @@ namespace AsmResolver.DotNet
         protected MethodDefinition(MetadataToken token)
             : base(token)
         {
-            _name  =new LazyVariable<Utf8String?>(GetName);
-            _declaringType = new LazyVariable<TypeDefinition?>(GetDeclaringType);
-            _signature = new LazyVariable<MethodSignature?>(GetSignature);
-            _methodBody = new LazyVariable<MethodBody?>(GetBody);
-            _implementationMap = new LazyVariable<ImplementationMap?>(GetImplementationMap);
-            _semantics = new LazyVariable<MethodSemantics?>(GetSemantics);
-            _exportInfo = new LazyVariable<UnmanagedExportInfo?>(GetExportInfo);
+            _name = new LazyVariable<MethodDefinition, Utf8String?>(x => GetName());
+            _declaringType = new LazyVariable<MethodDefinition, TypeDefinition?>(x => GetDeclaringType());
+            _signature = new LazyVariable<MethodDefinition, MethodSignature?>(x => x.GetSignature());
+            _methodBody = new LazyVariable<MethodDefinition, MethodBody?>(x => x.GetBody());
+            _implementationMap = new LazyVariable<MethodDefinition, ImplementationMap?>(x => x.GetImplementationMap());
+            _semantics = new LazyVariable<MethodDefinition, MethodSemantics?>(x => x.GetSemantics());
+            _exportInfo = new LazyVariable<MethodDefinition, UnmanagedExportInfo?>(x => x.GetExportInfo());
         }
 
         /// <summary>
@@ -68,7 +69,7 @@ namespace AsmResolver.DotNet
         /// <paramref name="signature"/> is set, the <see cref="MethodAttributes.Static"/> bit should be unset in
         /// <paramref name="attributes"/> and vice versa.
         /// </remarks>
-        public MethodDefinition(string? name, MethodAttributes attributes, MethodSignature? signature)
+        public MethodDefinition(Utf8String? name, MethodAttributes attributes, MethodSignature? signature)
             : this(new MetadataToken(TableIndex.Method, 0))
         {
             Name = name;
@@ -84,8 +85,8 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public Utf8String? Name
         {
-            get => _name.Value;
-            set => _name.Value = value;
+            get => _name.GetValue(this);
+            set => _name.SetValue(value);
         }
 
         string? INameProvider.Name => Name;
@@ -96,18 +97,12 @@ namespace AsmResolver.DotNet
         /// </summary>
         public MethodSignature? Signature
         {
-            get => _signature.Value;
-            set => _signature.Value = value;
+            get => _signature.GetValue(this);
+            set => _signature.SetValue(value);
         }
 
         /// <inheritdoc />
-        public string FullName => FullNameGenerator.GetMethodFullName(
-            Name,
-            DeclaringType,
-            Signature,
-            GenericParameters.Count > 0
-                ? GenericParameters.Select(x => x.Name?.Value ?? NullName)
-                : Enumerable.Empty<string>());
+        public string FullName => MemberNameGenerator.GetMethodFullName(this);
 
         /// <summary>
         /// Gets or sets the attributes associated to the method.
@@ -490,8 +485,8 @@ namespace AsmResolver.DotNet
         /// </summary>
         public TypeDefinition? DeclaringType
         {
-            get => _declaringType.Value;
-            set => _declaringType.Value = value;
+            get => _declaringType.GetValue(this);
+            set => _declaringType.SetValue(value);
         }
 
         ITypeDescriptor? IMemberDescriptor.DeclaringType => DeclaringType;
@@ -553,8 +548,8 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public MethodBody? MethodBody
         {
-            get => _methodBody.Value;
-            set => _methodBody.Value = value;
+            get => _methodBody.GetValue(this);
+            set => _methodBody.SetValue(value);
         }
 
         /// <summary>
@@ -601,15 +596,15 @@ namespace AsmResolver.DotNet
         /// <inheritdoc />
         public ImplementationMap? ImplementationMap
         {
-            get => _implementationMap.Value;
+            get => _implementationMap.GetValue(this);
             set
             {
-                if (value?.MemberForwarded is {})
+                if (value?.MemberForwarded is not null)
                     throw new ArgumentException("Cannot add an implementation map that was already added to another member.");
-                if (_implementationMap.Value is {})
-                    _implementationMap.Value.MemberForwarded = null;
-                _implementationMap.Value = value;
-                if (value is {})
+                if (_implementationMap.GetValue(this) is { } map)
+                    map.MemberForwarded = null;
+                _implementationMap.SetValue(value);
+                if (value is not null)
                     value.MemberForwarded = this;
             }
         }
@@ -652,8 +647,8 @@ namespace AsmResolver.DotNet
         /// </summary>
         public MethodSemantics? Semantics
         {
-            get => _semantics.Value;
-            set => _semantics.Value = value;
+            get => _semantics.GetValue(this);
+            set => _semantics.SetValue(value);
         }
 
         /// <summary>
@@ -692,8 +687,58 @@ namespace AsmResolver.DotNet
         /// </summary>
         public UnmanagedExportInfo? ExportInfo
         {
-            get => _exportInfo.Value;
-            set => _exportInfo.Value = value;
+            get => _exportInfo.GetValue(this);
+            set => _exportInfo.SetValue(value);
+        }
+
+        /// <summary>
+        /// Creates a new private static constructor for a type that is executed when its declaring type is loaded by the CLR.
+        /// </summary>
+        /// <param name="module">The target module the method will be added to.</param>
+        /// <returns>The constructor.</returns>
+        /// <remarks>
+        /// The resulting method's body will consist of a single <c>ret</c> instruction.
+        /// </remarks>
+        public static MethodDefinition CreateStaticConstructor(ModuleDefinition module)
+        {
+            var cctor = new MethodDefinition(".cctor",
+                MethodAttributes.Private
+                | MethodAttributes.Static
+                | MethodAttributes.SpecialName
+                | MethodAttributes.RuntimeSpecialName,
+                MethodSignature.CreateStatic(module.CorLibTypeFactory.Void));
+
+            cctor.CilMethodBody = new CilMethodBody(cctor);
+            cctor.CilMethodBody.Instructions.Add(CilOpCodes.Ret);
+
+            return cctor;
+        }
+
+        /// <summary>
+        /// Creates a new public constructor for a type that is executed when its declaring type is loaded by the CLR.
+        /// </summary>
+        /// <param name="module">The target module the method will be added to.</param>
+        /// <param name="parameterTypes">An ordered list of types the parameters of the constructor should have.</param>
+        /// <returns>The constructor.</returns>
+        /// <remarks>
+        /// The resulting method's body will consist of a single <c>ret</c> instruction, and does not contain a call to
+        /// any of the declaring type's base classes. For an idiomatic .NET binary, this should be added.
+        /// </remarks>
+        public static MethodDefinition CreateConstructor(ModuleDefinition module, params TypeSignature[] parameterTypes)
+        {
+            var ctor = new MethodDefinition(".ctor",
+                MethodAttributes.Public
+                | MethodAttributes.SpecialName
+                | MethodAttributes.RuntimeSpecialName,
+                MethodSignature.CreateInstance(module.CorLibTypeFactory.Void, parameterTypes));
+
+            for (int i = 0; i < parameterTypes.Length; i++)
+                ctor.ParameterDefinitions.Add(new ParameterDefinition(null));
+
+            ctor.CilMethodBody = new CilMethodBody(ctor);
+            ctor.CilMethodBody.Instructions.Add(CilOpCodes.Ret);
+
+            return ctor;
         }
 
         MethodDefinition IMethodDescriptor.Resolve() => this;

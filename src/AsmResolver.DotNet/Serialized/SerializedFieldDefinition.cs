@@ -7,6 +7,7 @@ using AsmResolver.PE.DotNet.Metadata.Blob;
 using AsmResolver.PE.DotNet.Metadata.Strings;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AsmResolver.PE.DotNet.Metadata.Tables.Rows;
+using AsmResolver.PE.Platforms;
 
 namespace AsmResolver.DotNet.Serialized
 {
@@ -35,24 +36,20 @@ namespace AsmResolver.DotNet.Serialized
         }
 
         /// <inheritdoc />
-        protected override Utf8String? GetName()
-        {
-            return _context.Metadata.TryGetStream<StringsStream>(out var stringsStream)
-                ? stringsStream.GetStringByIndex(_row.Name)
-                : null;
-        }
+        protected override Utf8String? GetName() => _context.StringsStream?.GetStringByIndex(_row.Name);
 
         /// <inheritdoc />
         protected override FieldSignature? GetSignature()
         {
-            if (!_context.Metadata.TryGetStream<BlobStream>(out var blobStream)
+            if (_context.BlobStream is not { } blobStream
                 || !blobStream.TryGetBlobReaderByIndex(_row.Signature, out var reader))
             {
                 return _context.BadImageAndReturn<FieldSignature>(
                     $"Invalid signature blob index in field {MetadataToken.ToString()}.");
             }
 
-            return FieldSignature.FromReader(new BlobReadContext(_context), ref reader);
+            var context = new BlobReaderContext(_context);
+            return FieldSignature.FromReader(ref context, ref reader);
         }
 
         /// <inheritdoc />
@@ -88,24 +85,31 @@ namespace AsmResolver.DotNet.Serialized
         protected override ISegment? GetFieldRva()
         {
             var module = _context.ParentModule;
+            if (!Platform.TryGet(module.MachineType, out var platform))
+                return null;
 
             uint rid = module.GetFieldRvaRid(MetadataToken);
-            bool result = _context.Metadata
-                .GetStream<TablesStream>()
-                .GetTable<FieldRvaRow>()
+            bool result = _context.TablesStream
+                .GetTable<FieldRvaRow>(TableIndex.FieldRva)
                 .TryGetByRid(rid, out var fieldRvaRow);
 
-            return result
-                ? _context.Parameters.FieldRvaDataReader.ResolveFieldData(_context, _context.Metadata, fieldRvaRow)
-                : null;
+            if (result)
+            {
+                return _context.Parameters.FieldRvaDataReader.ResolveFieldData(
+                    _context,
+                    platform,
+                    _context.ParentModule.DotNetDirectory,
+                    fieldRvaRow);
+            }
+
+            return null;
         }
 
         /// <inheritdoc />
         protected override int? GetFieldOffset()
         {
             uint rid = _context.ParentModule.GetFieldLayoutRid(MetadataToken);
-            bool result = _context.Metadata
-                .GetStream<TablesStream>()
+            bool result = _context.TablesStream
                 .GetTable<FieldLayoutRow>()
                 .TryGetByRid(rid, out var fieldLayoutRow);
 

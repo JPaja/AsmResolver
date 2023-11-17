@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using AsmResolver.DotNet.Signatures.Types.Parsing;
 using AsmResolver.IO;
@@ -14,18 +16,6 @@ namespace AsmResolver.DotNet.Signatures.Types
     {
         internal const string NullTypeToString = "<<???>>";
 
-        private static readonly MethodInfo GetTypeFromHandleUnsafeMethod;
-
-        static TypeSignature()
-        {
-            GetTypeFromHandleUnsafeMethod = typeof(Type)
-                .GetMethod("GetTypeFromHandleUnsafe",
-                    (BindingFlags) (-1),
-                    null,
-                    new[] {typeof(IntPtr)},
-                    null)!;
-        }
-
         /// <inheritdoc />
         public abstract string? Name
         {
@@ -39,7 +29,7 @@ namespace AsmResolver.DotNet.Signatures.Types
         }
 
         /// <inheritdoc />
-        public string FullName => this.GetTypeFullName();
+        public string FullName => MemberNameGenerator.GetTypeFullName(this);
 
         /// <inheritdoc />
         public abstract IResolutionScope? Scope
@@ -75,7 +65,7 @@ namespace AsmResolver.DotNet.Signatures.Types
         /// <returns>The type signature.</returns>
         /// <exception cref="ArgumentOutOfRangeException">Occurs when the blob reader points to an element type that is
         /// invalid or unsupported.</exception>
-        public static TypeSignature FromReader(in BlobReadContext context, ref BinaryStreamReader reader)
+        public static TypeSignature FromReader(ref BlobReaderContext context, ref BinaryStreamReader reader)
         {
             var elementType = (ElementType) reader.ReadByte();
             switch (elementType)
@@ -101,16 +91,16 @@ namespace AsmResolver.DotNet.Signatures.Types
                     return context.ReaderContext.ParentModule.CorLibTypeFactory.FromElementType(elementType)!;
 
                 case ElementType.ValueType:
-                    return new TypeDefOrRefSignature(ReadTypeDefOrRef(context, ref reader, false), true);
+                    return new TypeDefOrRefSignature(ReadTypeDefOrRef(ref context, ref reader, false), true);
 
                 case ElementType.Class:
-                    return new TypeDefOrRefSignature(ReadTypeDefOrRef(context, ref reader, false), false);
+                    return new TypeDefOrRefSignature(ReadTypeDefOrRef(ref context, ref reader, false), false);
 
                 case ElementType.Ptr:
-                    return new PointerTypeSignature(FromReader(context, ref reader));
+                    return new PointerTypeSignature(FromReader(ref context, ref reader));
 
                 case ElementType.ByRef:
-                    return new ByReferenceTypeSignature(FromReader(context, ref reader));
+                    return new ByReferenceTypeSignature(FromReader(ref context, ref reader));
 
                 case ElementType.Var:
                     return new GenericParameterSignature(context.ReaderContext.ParentModule,
@@ -123,52 +113,44 @@ namespace AsmResolver.DotNet.Signatures.Types
                         (int) reader.ReadCompressedUInt32());
 
                 case ElementType.Array:
-                    return ArrayTypeSignature.FromReader(context, ref reader);
+                    return ArrayTypeSignature.FromReader(ref context, ref reader);
 
                 case ElementType.GenericInst:
-                    return GenericInstanceTypeSignature.FromReader(context, ref reader);
+                    return GenericInstanceTypeSignature.FromReader(ref context, ref reader);
 
                 case ElementType.FnPtr:
-                    return new FunctionPointerTypeSignature(MethodSignature.FromReader(context, ref reader));
+                    return new FunctionPointerTypeSignature(MethodSignature.FromReader(ref context, ref reader));
 
                 case ElementType.SzArray:
-                    return new SzArrayTypeSignature(FromReader(context, ref reader));
+                    return new SzArrayTypeSignature(FromReader(ref context, ref reader));
 
                 case ElementType.CModReqD:
                     return new CustomModifierTypeSignature(
-                        ReadTypeDefOrRef(context, ref reader, true),
+                        ReadTypeDefOrRef(ref context, ref reader, true),
                         true,
-                        FromReader(context, ref reader));
+                        FromReader(ref context, ref reader));
 
                 case ElementType.CModOpt:
                     return new CustomModifierTypeSignature(
-                        ReadTypeDefOrRef(context, ref reader, true),
+                        ReadTypeDefOrRef(ref context, ref reader, true),
                         false,
-                        FromReader(context, ref reader));
+                        FromReader(ref context, ref reader));
 
                 case ElementType.Sentinel:
                     return new SentinelTypeSignature();
 
                 case ElementType.Pinned:
-                    return new PinnedTypeSignature(FromReader(context, ref reader));
+                    return new PinnedTypeSignature(FromReader(ref context, ref reader));
 
                 case ElementType.Boxed:
-                    return new BoxedTypeSignature(FromReader(context, ref reader));
+                    return new BoxedTypeSignature(FromReader(ref context, ref reader));
 
                 case ElementType.Internal:
-                    var address = IntPtr.Size switch
+                    return context.TypeSignatureResolver.ResolveRuntimeType(ref context, IntPtr.Size switch
                     {
                         4 => new IntPtr(reader.ReadInt32()),
                         _ => new IntPtr(reader.ReadInt64())
-                    };
-
-                    // Let the runtime translate the address to a type and import it.
-                    var clrType = (Type?) GetTypeFromHandleUnsafeMethod.Invoke(null, new object[] { address });
-                    var asmResType = clrType is not null
-                        ? new ReferenceImporter(context.ReaderContext.ParentModule).ImportType(clrType)
-                        : InvalidTypeDefOrRef.Get(InvalidTypeSignatureError.IllegalTypeSpec);
-
-                    return new TypeDefOrRefSignature(asmResType);
+                    });
 
                 default:
                     throw new ArgumentOutOfRangeException($"Invalid or unsupported element type {elementType}.");
@@ -183,7 +165,7 @@ namespace AsmResolver.DotNet.Signatures.Types
         /// <param name="allowTypeSpec">Indicates the coded index to the type is allowed to be decoded to a member in
         /// the type specification table.</param>
         /// <returns>The decoded and resolved type definition or reference.</returns>
-        protected static ITypeDefOrRef ReadTypeDefOrRef(in BlobReadContext context, ref BinaryStreamReader reader, bool allowTypeSpec)
+        protected static ITypeDefOrRef ReadTypeDefOrRef(ref BlobReaderContext context, ref BinaryStreamReader reader, bool allowTypeSpec)
         {
             if (!reader.TryReadCompressedUInt32(out uint codedIndex))
                 return InvalidTypeDefOrRef.Get(InvalidTypeSignatureError.BlobTooShort);
@@ -199,38 +181,7 @@ namespace AsmResolver.DotNet.Signatures.Types
                 return InvalidTypeDefOrRef.Get(InvalidTypeSignatureError.IllegalTypeSpec);
             }
 
-            ITypeDefOrRef result;
-            switch (token.Table)
-            {
-                // Check for infinite recursion.
-                case TableIndex.TypeSpec when !context.TraversedTokens.Add(token):
-                    context.ReaderContext.BadImage("Infinite metadata loop was detected.");
-                    result = InvalidTypeDefOrRef.Get(InvalidTypeSignatureError.MetadataLoop);
-                    break;
-
-                // Any other type is legal.
-                case TableIndex.TypeSpec:
-                case TableIndex.TypeDef:
-                case TableIndex.TypeRef:
-                    if (module.TryLookupMember(token, out var member) && member is ITypeDefOrRef typeDefOrRef)
-                    {
-                        result = typeDefOrRef;
-                    }
-                    else
-                    {
-                        context.ReaderContext.BadImage($"Metadata token in type signature refers to a non-existing TypeDefOrRef member {token}.");
-                        result = InvalidTypeDefOrRef.Get(InvalidTypeSignatureError.InvalidCodedIndex);
-                    }
-
-                    break;
-
-                default:
-                    context.ReaderContext.BadImage("Invalid coded index.");
-                    result = InvalidTypeDefOrRef.Get(InvalidTypeSignatureError.InvalidCodedIndex);
-                    break;
-            }
-
-            return result;
+            return context.TypeSignatureResolver.ResolveToken(ref context, token);
         }
 
         /// <summary>
@@ -257,7 +208,7 @@ namespace AsmResolver.DotNet.Signatures.Types
             context.Writer.WriteCompressedUInt32(index);
         }
 
-        internal static TypeSignature ReadFieldOrPropType(in BlobReadContext context, ref BinaryStreamReader reader)
+        internal static TypeSignature ReadFieldOrPropType(in BlobReaderContext context, ref BinaryStreamReader reader)
         {
             var module = context.ReaderContext.ParentModule;
 
@@ -361,7 +312,182 @@ namespace AsmResolver.DotNet.Signatures.Types
         /// Gets the underlying base type signature, without any extra adornments.
         /// </summary>
         /// <returns>The base signature.</returns>
+        /// <remarks>
+        /// This is not to be confused with <see cref="GetUnderlyingType"/>, which may resolve enum types to their
+        /// underlying type representation.
+        /// </remarks>
         public abstract ITypeDefOrRef? GetUnderlyingTypeDefOrRef();
+
+        /// <summary>
+        /// Obtains the underlying type of the type signature.
+        /// </summary>
+        /// <returns>The underlying type.</returns>
+        /// <remarks>
+        /// This method computes the underlying type as per ECMA-335 I.8.7, and may therefore attempt to resolve
+        /// assemblies to determine whether the type is an enum or not. It should not be confused with
+        /// <see cref="GetUnderlyingTypeDefOrRef"/>, which merely obtains the <see cref="ITypeDefOrRef"/> instance
+        /// behind the type signature.
+        /// </remarks>
+        public virtual TypeSignature GetUnderlyingType() => this;
+
+        /// <summary>
+        /// Obtains the reduced type of the type signature.
+        /// </summary>
+        /// <returns>The reduced type.</returns>
+        /// <remarks>
+        /// As per ECMA-335 I.8.7, the reduced type ignores the semantic differences between enumerations and the signed
+        /// and unsigned integer types; treating these types the same if they have the same number of bits.
+        /// </remarks>
+        public virtual TypeSignature GetReducedType() => this;
+
+        /// <summary>
+        /// Obtains the verification type of the type signature.
+        /// </summary>
+        /// <returns>The verification type.</returns>
+        /// <remarks>
+        /// As per ECMA-335 I.8.7, the verification type ignores the semantic differences between enumerations,
+        /// characters, booleans, the signed and unsigned integer types, and managed pointers to any of these; treating
+        /// these types the same if they have the same number of bits or point to types with the same number of bits.
+        /// </remarks>
+        public virtual TypeSignature GetVerificationType() => this;
+
+        /// <summary>
+        /// Obtains the intermediate type of the type signature.
+        /// </summary>
+        /// <returns>The intermediate type.</returns>
+        /// <remarks>
+        /// As per ECMA-335 I.8.7, intermediate types are a subset of the built-in value types can be represented on the
+        /// evaluation stack.
+        /// </remarks>
+        public virtual TypeSignature GetIntermediateType() => GetVerificationType();
+
+        /// <summary>
+        /// Obtains the direct base class of the type signature.
+        /// </summary>
+        /// <returns>The type representing the immediate base class.</returns>
+        /// <remarks>
+        /// The direct base class is computed according to the rules defined in ECMA-335 I.8.7, where interfaces
+        /// will extend <see cref="System.Object"/>, and generic base types will be instantiated with the derived
+        /// classes type arguments (if any).
+        /// </remarks>
+        public virtual TypeSignature? GetDirectBaseClass() => null;
+
+        /// <summary>
+        /// Obtains the interfaces that are directly implemented by the type.
+        /// </summary>
+        /// <returns>The interfaces.</returns>
+        /// <remarks>
+        /// The result set of types is computed according to the rules defined in ECMA-335 I.8.7, where interfaces
+        /// will extend <see cref="System.Object"/>, and generic interfaces will be instantiated with the derived
+        /// classes type arguments (if any).
+        /// </remarks>
+        public virtual IEnumerable<TypeSignature> GetDirectlyImplementedInterfaces() => Enumerable.Empty<TypeSignature>();
+
+        /// <summary>
+        /// Strips any top-level custom type modifier and pinned type annotations from the signature.
+        /// </summary>
+        /// <returns>The stripped type signature.</returns>
+        /// <remarks>
+        /// This method does not necessarily recursively strip away every modifier type from the signature, nor does it
+        /// allocate new type signatures or change existing ones. It only traverses the type signature until a non-modifier
+        /// or pinned type is encountered. Annotations that are embedded in the type signature (e.g., as a type argument
+        /// of a generic instance type), will not be automatically removed.
+        /// </remarks>
+        public virtual TypeSignature StripModifiers() => this;
+
+        /// <summary>
+        /// Determines whether the current type is directly compatible with the provided type.
+        /// </summary>
+        /// <param name="other">The other type.</param>
+        /// <param name="comparer">The comparer to use for comparing type signatures.</param>
+        /// <returns><c>true</c> if the types are directly compatible, <c>false</c> otherwise.</returns>
+        /// <remarks>
+        /// Type compatibility is determined according to the rules in ECMA-335 I.8.7.1., excluding the transitivity
+        /// rule.
+        /// </remarks>
+        protected virtual bool IsDirectlyCompatibleWith(TypeSignature other, SignatureComparer comparer)
+        {
+            return comparer.Equals(this, other);
+        }
+
+        /// <summary>
+        /// Determines whether the current type is compatible with the provided type.
+        /// </summary>
+        /// <param name="other">The other type.</param>
+        /// <returns><c>true</c> if the type is compatible with <paramref name="other" />, <c>false</c> otherwise.</returns>
+        /// <remarks>
+        /// Type compatibility is determined according to the rules in ECMA-335 I.8.7.1.
+        /// </remarks>
+        public bool IsCompatibleWith(TypeSignature other) => IsCompatibleWith(other, SignatureComparer.Default);
+
+        /// <summary>
+        /// Determines whether the current type is compatible with the provided type.
+        /// </summary>
+        /// <param name="other">The other type.</param>
+        /// <param name="comparer">The comparer to use for comparing type signatures.</param>
+        /// <returns><c>true</c> if the type is compatible with <paramref name="other" />, <c>false</c> otherwise.</returns>
+        /// <remarks>
+        /// Type compatibility is determined according to the rules in ECMA-335 I.8.7.1.
+        /// </remarks>
+        public bool IsCompatibleWith(TypeSignature other, SignatureComparer comparer)
+        {
+            var current = StripModifiers();
+            other = other.StripModifiers();
+
+            // Achieve the transitivity rule by moving up the type hierarchy iteratively.
+            while (current is not null)
+            {
+                // Is the current type compatible?
+                if (current.IsDirectlyCompatibleWith(other, comparer))
+                    return true;
+
+                // Are any of the interfaces compatible instead?
+                foreach (var @interface in current.GetDirectlyImplementedInterfaces())
+                {
+                    if (@interface.IsCompatibleWith(other, comparer))
+                        return true;
+                }
+
+                // If neither, move up type hierarchy.
+                current = current.GetDirectBaseClass()?.StripModifiers();
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Determines whether the current type is assignable to the provided type.
+        /// </summary>
+        /// <param name="other">The other type.</param>
+        /// <returns><c>true</c> if the type is assignable to <paramref name="other" />, <c>false</c> otherwise.</returns>
+        /// <remarks>
+        /// Type compatibility is determined according to the rules in ECMA-335 I.8.7.3.
+        /// </remarks>
+        public bool IsAssignableTo(TypeSignature other) => IsAssignableTo(other, SignatureComparer.Default);
+
+        /// <summary>
+        /// Determines whether the current type is assignable to the provided type.
+        /// </summary>
+        /// <param name="other">The other type.</param>
+        /// <param name="comparer">The comparer to use for comparing type signatures.</param>
+        /// <returns><c>true</c> if the type is assignable to <paramref name="other" />, <c>false</c> otherwise.</returns>
+        /// <remarks>
+        /// Type compatibility is determined according to the rules in ECMA-335 I.8.7.3.
+        /// </remarks>
+        public bool IsAssignableTo(TypeSignature other, SignatureComparer comparer)
+        {
+            var intermediateType1 = GetIntermediateType();
+            var intermediateType2 = other.GetIntermediateType();
+
+            if (comparer.Equals(intermediateType1, intermediateType2)
+                || intermediateType1.ElementType == ElementType.I && intermediateType2.ElementType == ElementType.I4
+                || intermediateType1.ElementType == ElementType.I4 && intermediateType2.ElementType == ElementType.I)
+            {
+                return true;
+            }
+
+            return IsCompatibleWith(other, comparer);
+        }
 
         /// <summary>
         /// Substitutes any generic type parameter in the type signature with the parameters provided by
@@ -388,6 +514,7 @@ namespace AsmResolver.DotNet.Signatures.Types
 
         /// <inheritdoc />
         IImportable IImportable.ImportWith(ReferenceImporter importer) => ImportWith(importer);
+
 
         /// <summary>
         /// Visit the current type signature using the provided visitor.

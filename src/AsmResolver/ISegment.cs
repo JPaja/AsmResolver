@@ -1,6 +1,9 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Text;
+using AsmResolver.IO;
+using AsmResolver.Patching;
 
 namespace AsmResolver
 {
@@ -10,10 +13,24 @@ namespace AsmResolver
     public interface ISegment : IOffsetProvider, IWritable
     {
         /// <summary>
+        /// Determines whether this structure can be relocated to another offset or virtual address.
+        /// </summary>
+        bool CanUpdateOffsets
+        {
+            get;
+        }
+
+        /// <summary>
         /// Computes the number of bytes the segment will contain when it is mapped into memory.
         /// </summary>
         /// <returns>The number of bytes.</returns>
         uint GetVirtualSize();
+
+        /// <summary>
+        /// Assigns a new file and virtual offset to the segment and all its sub-components.
+        /// </summary>
+        /// <param name="parameters">The parameters containing the new offset information for the segment.</param>
+        void UpdateOffsets(in RelocationParameters parameters);
 
     }
 
@@ -133,5 +150,63 @@ namespace AsmResolver
         public static ISegmentReference ToReference(this ISegment segment, int additive) => additive == 0
             ? new SegmentReference(segment)
             : new RelativeReference(segment, additive);
+
+        /// <summary>
+        /// Serializes the segment by calling <see cref="IWritable.Write"/> and writes the result into a byte array.
+        /// </summary>
+        /// <param name="segment">The segment to serialize to </param>
+        /// <returns>The resulting byte array.</returns>
+        public static byte[] WriteIntoArray(this ISegment segment)
+        {
+            using var stream = new MemoryStream();
+            segment.Write(new BinaryStreamWriter(stream));
+            return stream.ToArray();
+        }
+
+        /// <summary>
+        /// Serializes the segment by calling <see cref="IWritable.Write"/> and writes the result into a byte array.
+        /// </summary>
+        /// <param name="segment">The segment to serialize to </param>
+        /// <param name="pool">The memory stream writer pool to rent temporary writers from.</param>
+        /// <returns>The resulting byte array.</returns>
+        public static byte[] WriteIntoArray(this ISegment segment, MemoryStreamWriterPool pool)
+        {
+            using var rentedWriter = pool.Rent();
+            segment.Write(rentedWriter.Writer);
+            return rentedWriter.GetData();
+        }
+
+        /// <summary>
+        /// Wraps the provided segment into a <see cref="PatchedSegment"/>, making it eligible for applying
+        /// post-serialization patches.
+        /// </summary>
+        /// <param name="segment">The segment to wrap.</param>
+        /// <returns>
+        /// The wrapped segment, or <paramref name="segment"/> if it is already an instance of
+        /// <see cref="PatchedSegment"/>.
+        /// </returns>
+        public static PatchedSegment AsPatchedSegment(this ISegment segment) => segment.AsPatchedSegment(false);
+
+        /// <summary>
+        /// Wraps the provided segment into a <see cref="PatchedSegment"/>, making it eligible for applying
+        /// post-serialization patches.
+        /// </summary>
+        /// <param name="segment">The segment to wrap.</param>
+        /// <param name="alwaysCreateNew">
+        /// Indicates whether the segment should always be wrapped into a new instance of <see cref="PatchedSegment"/>,
+        /// regardless of whether <paramref name="segment"/> is already an instance of
+        /// <see cref="PatchedSegment"/> or not.
+        /// </param>
+        /// <returns>
+        /// The wrapped segment, or <paramref name="segment"/> if it is already an instance of
+        /// <see cref="PatchedSegment"/> and <paramref name="alwaysCreateNew"/> is set to <c>true</c>.
+        /// </returns>
+        public static PatchedSegment AsPatchedSegment(this ISegment segment, bool alwaysCreateNew)
+        {
+            if (alwaysCreateNew)
+                return new PatchedSegment(segment);
+
+            return segment as PatchedSegment ?? new PatchedSegment(segment);
+        }
     }
 }

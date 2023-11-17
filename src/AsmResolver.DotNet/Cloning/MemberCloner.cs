@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.DotNet.Signatures.Marshal;
 using AsmResolver.DotNet.Signatures.Security;
+using AsmResolver.DotNet.Signatures.Types;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 
 namespace AsmResolver.DotNet.Cloning
@@ -17,6 +18,7 @@ namespace AsmResolver.DotNet.Cloning
     /// </remarks>
     public partial class MemberCloner
     {
+        private readonly MemberClonerListenerList _listeners;
         private readonly Func<MemberCloneContext, CloneContextAwareReferenceImporter>? _importerFactory;
         private readonly ModuleDefinition _targetModule;
 
@@ -30,7 +32,10 @@ namespace AsmResolver.DotNet.Cloning
         /// Creates a new instance of the <see cref="MemberCloner"/> class.
         /// </summary>
         /// <param name="targetModule">The target module to copy the members into.</param>
-        public MemberCloner(ModuleDefinition targetModule) : this(targetModule, null) { }
+        public MemberCloner(ModuleDefinition targetModule)
+            : this(targetModule, null, null)
+        {
+        }
 
         /// <summary>
         /// Creates a new instance of the <see cref="MemberCloner"/> class.
@@ -39,9 +44,45 @@ namespace AsmResolver.DotNet.Cloning
         /// <param name="importerFactory">The factory for creating the reference importer</param>
         public MemberCloner(ModuleDefinition targetModule,
             Func<MemberCloneContext, CloneContextAwareReferenceImporter>? importerFactory)
+            : this(targetModule, importerFactory, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates a new instance of the <see cref="MemberCloner"/> class.
+        /// </summary>
+        /// <param name="targetModule">The target module to copy the members into.</param>
+        /// <param name="callback">The callback used in the cloner listener.</param>
+        public MemberCloner(ModuleDefinition targetModule, Action<IMemberDefinition, IMemberDefinition> callback)
+            : this(targetModule, new CallbackClonerListener(callback))
+        {
+        }
+
+        /// <summary>
+        /// Creates a new instance of the <see cref="MemberCloner"/> class.
+        /// </summary>
+        /// <param name="targetModule">The target module to copy the members into.</param>
+        /// <param name="listener">The callback listener used in the cloner.</param>
+        public MemberCloner(ModuleDefinition targetModule, IMemberClonerListener listener)
+            : this(targetModule, null, listener)
+        {
+        }
+
+        /// <summary>
+        /// Creates a new instance of the <see cref="MemberCloner"/> class.
+        /// </summary>
+        /// <param name="targetModule">The target module to copy the members into.</param>
+        /// <param name="importerFactory">The factory for creating the reference importer</param>
+        /// <param name="clonerListener">The listener used in the cloner.</param>
+        public MemberCloner(ModuleDefinition targetModule,
+            Func<MemberCloneContext, CloneContextAwareReferenceImporter>? importerFactory,
+            IMemberClonerListener? clonerListener)
         {
             _targetModule = targetModule ?? throw new ArgumentNullException(nameof(targetModule));
             _importerFactory = importerFactory;
+            _listeners = new MemberClonerListenerList();
+            if (clonerListener is not null)
+                _listeners.Add(clonerListener);
         }
 
         /// <summary>
@@ -225,6 +266,28 @@ namespace AsmResolver.DotNet.Cloning
         }
 
         /// <summary>
+        /// Adds a member cloner listener to the cloner.
+        /// </summary>
+        /// <param name="listener">The listener to add.</param>
+        /// <returns>The metadata cloner that the listener is added to.</returns>
+        public MemberCloner AddListener(Action<IMemberDefinition, IMemberDefinition> listener)
+        {
+            _listeners.Add(new CallbackClonerListener(listener));
+            return this;
+        }
+
+        /// <summary>
+        /// Adds a member cloner listener to the cloner.
+        /// </summary>
+        /// <param name="listener">The listener to add.</param>
+        /// <returns>The metadata cloner that the listener is added to.</returns>
+        public MemberCloner AddListener(IMemberClonerListener listener)
+        {
+            _listeners.Add(listener);
+            return this;
+        }
+
+        /// <summary>
         /// Clones all included members.
         /// </summary>
         /// <returns>An object representing the result of the cloning process.</returns>
@@ -258,6 +321,7 @@ namespace AsmResolver.DotNet.Cloning
 
             var typeStub = new TypeDefinition(type.Namespace, type.Name, type.Attributes);
             context.ClonedMembers.Add(type, typeStub);
+            context.ClonedTypes.Add(type, typeStub);
         }
 
         private void DeepCopyMembers(MemberCloneContext context)
@@ -272,7 +336,12 @@ namespace AsmResolver.DotNet.Cloning
         private void DeepCopyTypes(MemberCloneContext context)
         {
             foreach (var type in _typesToClone)
+            {
                 DeepCopyType(context, type);
+                var clonedMember = (TypeDefinition)context.ClonedMembers[type];
+                _listeners.OnClonedMember(type, clonedMember);
+                _listeners.OnClonedType(type, clonedMember);
+            }
         }
 
         private void DeepCopyType(MemberCloneContext context, TypeDefinition type)
@@ -375,9 +444,17 @@ namespace AsmResolver.DotNet.Cloning
 
             // Copy all elements.
             for (int i = 0; i < argument.Elements.Count; i++)
-                clonedArgument.Elements.Add(argument.Elements[i]);
+                clonedArgument.Elements.Add(CloneElement(context, argument.Elements[i]));
 
             return clonedArgument;
+        }
+
+        private static object? CloneElement(MemberCloneContext context, object? element)
+        {
+            if (element is TypeSignature type)
+                return context.Importer.ImportTypeSignature(type);
+
+            return element;
         }
 
         private static ImplementationMap? CloneImplementationMap(MemberCloneContext context, ImplementationMap? map)

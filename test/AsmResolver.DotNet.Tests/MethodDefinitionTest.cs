@@ -132,6 +132,54 @@ namespace AsmResolver.DotNet.Tests
         }
 
         [Fact]
+        public void ReadParameterlessInt32MethodFullName()
+        {
+            var module = ModuleDefinition.FromFile(typeof(MultipleMethods).Assembly.Location);
+            var method = (MethodDefinition) module.LookupMember(
+                typeof(MultipleMethods).GetMethod(nameof(MultipleMethods.IntParameterlessMethod)).MetadataToken);
+
+            Assert.Equal(
+                "System.Int32 AsmResolver.DotNet.TestCases.Methods.MultipleMethods::IntParameterlessMethod()",
+                method.FullName);
+        }
+
+        [Fact]
+        public void ReadParameterlessMethodFullName()
+        {
+            var module = ModuleDefinition.FromFile(typeof(MultipleMethods).Assembly.Location);
+            var method = (MethodDefinition) module.LookupMember(
+                typeof(MultipleMethods).GetMethod(nameof(MultipleMethods.VoidParameterlessMethod)).MetadataToken);
+
+            Assert.Equal(
+                "System.Void AsmResolver.DotNet.TestCases.Methods.MultipleMethods::VoidParameterlessMethod()",
+                method.FullName);
+        }
+
+        [Fact]
+        public void ReadSingleParameterMethodFullName()
+        {
+            var module = ModuleDefinition.FromFile(typeof(MultipleMethods).Assembly.Location);
+            var method = (MethodDefinition) module.LookupMember(
+                typeof(MultipleMethods).GetMethod(nameof(MultipleMethods.SingleParameterMethod)).MetadataToken);
+
+            Assert.Equal(
+                "System.Void AsmResolver.DotNet.TestCases.Methods.MultipleMethods::SingleParameterMethod(System.Int32)",
+                method.FullName);
+        }
+
+        [Fact]
+        public void ReadMultipleParametersMethodFullName()
+        {
+            var module = ModuleDefinition.FromFile(typeof(MultipleMethods).Assembly.Location);
+            var method = (MethodDefinition) module.LookupMember(
+                typeof(MultipleMethods).GetMethod(nameof(MultipleMethods.MultipleParameterMethod)).MetadataToken);
+
+            Assert.Equal(
+                "System.Void AsmResolver.DotNet.TestCases.Methods.MultipleMethods::MultipleParameterMethod(System.Int32, System.String, AsmResolver.DotNet.TestCases.Methods.MultipleMethods)",
+                method.FullName);
+        }
+
+        [Fact]
         public void ReadNormalMethod()
         {
             var module = ModuleDefinition.FromFile(typeof(SingleMethod).Assembly.Location);
@@ -216,13 +264,13 @@ namespace AsmResolver.DotNet.Tests
             {
                 module.Attributes |= DotNetDirectoryFlags.Bit32Required;
                 module.FileCharacteristics |= Characteristics.Dll | Characteristics.Machine32Bit;
-                module.PEKind = OptionalHeaderMagic.Pe32;
+                module.PEKind = OptionalHeaderMagic.PE32;
                 module.MachineType = MachineType.I386;
             }
             else
             {
                 module.FileCharacteristics |= Characteristics.Dll;
-                module.PEKind = OptionalHeaderMagic.Pe32Plus;
+                module.PEKind = OptionalHeaderMagic.PE32Plus;
                 module.MachineType = MachineType.Amd64;
             }
 
@@ -517,6 +565,29 @@ namespace AsmResolver.DotNet.Tests
                 .Methods.First(m => m.Name == methodName);
 
             Assert.Equal(expectedFullName, method.FullName);
+        }
+
+        [Fact]
+        public void CreateParameterlessConstructor()
+        {
+            var module = ModuleDefinition.FromFile(typeof(Constructors).Assembly.Location);
+            var ctor = MethodDefinition.CreateConstructor(module);
+
+            Assert.True(ctor.IsConstructor);
+            Assert.Empty(ctor.Parameters);
+            Assert.NotNull(ctor.CilMethodBody);
+            Assert.Equal(CilOpCodes.Ret, Assert.Single(ctor.CilMethodBody.Instructions).OpCode);
+        }
+
+        [Fact]
+        public void CreateConstructor()
+        {
+            var module = ModuleDefinition.FromFile(typeof(Constructors).Assembly.Location);
+            var factory = module.CorLibTypeFactory;
+            var ctor = MethodDefinition.CreateConstructor(module, factory.Int32, factory.Double);
+
+            Assert.True(ctor.IsConstructor);
+            Assert.Equal(new[] {factory.Int32, factory.Double}, ctor.Parameters.Select(x => x.ParameterType));
         }
     }
 }

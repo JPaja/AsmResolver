@@ -13,9 +13,9 @@ namespace AsmResolver.DotNet
     /// </summary>
     public class MemberReference : MetadataMember, ICustomAttributeType, IFieldDescriptor
     {
-        private readonly LazyVariable<IMemberRefParent?> _parent;
-        private readonly LazyVariable<Utf8String?> _name;
-        private readonly LazyVariable<CallingConventionSignature?> _signature;
+        private readonly LazyVariable<MemberReference, IMemberRefParent?> _parent;
+        private readonly LazyVariable<MemberReference, Utf8String?> _name;
+        private readonly LazyVariable<MemberReference, CallingConventionSignature?> _signature;
         private IList<CustomAttribute>? _customAttributes;
 
         /// <summary>
@@ -25,9 +25,9 @@ namespace AsmResolver.DotNet
         protected MemberReference(MetadataToken token)
             : base(token)
         {
-            _parent = new LazyVariable<IMemberRefParent?>(GetParent);
-            _name = new LazyVariable<Utf8String?>(GetName);
-            _signature = new LazyVariable<CallingConventionSignature?>(GetSignature);
+            _parent = new LazyVariable<MemberReference, IMemberRefParent?>(x => x.GetParent());
+            _name = new LazyVariable<MemberReference, Utf8String?>(x => x.GetName());
+            _signature = new LazyVariable<MemberReference, CallingConventionSignature?>(x => x.GetSignature());
         }
 
         /// <summary>
@@ -37,7 +37,7 @@ namespace AsmResolver.DotNet
         /// <param name="name">The name of the referenced member.</param>
         /// <param name="signature">The signature of the referenced member. This dictates whether the
         /// referenced member is a field or a method.</param>
-        public MemberReference(IMemberRefParent? parent, string? name, MemberSignature? signature)
+        public MemberReference(IMemberRefParent? parent, Utf8String? name, MemberSignature? signature)
             : this(new MetadataToken(TableIndex.MemberRef, 0))
         {
             Parent = parent;
@@ -50,8 +50,8 @@ namespace AsmResolver.DotNet
         /// </summary>
         public IMemberRefParent? Parent
         {
-            get => _parent.Value;
-            set => _parent.Value = value;
+            get => _parent.GetValue(this);
+            set => _parent.SetValue(value);
         }
 
         /// <summary>
@@ -62,8 +62,8 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public Utf8String? Name
         {
-            get => _name.Value;
-            set => _name.Value = value;
+            get => _name.GetValue(this);
+            set => _name.SetValue(value);
         }
 
         /// <inheritdoc />
@@ -77,8 +77,8 @@ namespace AsmResolver.DotNet
         /// </remarks>
         public CallingConventionSignature? Signature
         {
-            get => _signature.Value;
-            set => _signature.Value = value;
+            get => _signature.GetValue(this);
+            set => _signature.SetValue(value);
         }
 
         MethodSignature? IMethodDescriptor.Signature => Signature as MethodSignature;
@@ -103,9 +103,10 @@ namespace AsmResolver.DotNet
             get
             {
                 if (IsField)
-                    return FullNameGenerator.GetFieldFullName(Name, DeclaringType, (FieldSignature) Signature);
+                    return MemberNameGenerator.GetFieldFullName(this);
                 if (IsMethod)
-                    return FullNameGenerator.GetMethodFullName(Name, DeclaringType, (MethodSignature) Signature);
+                    return MemberNameGenerator.GetMethodFullName(this);
+
                 return Name ?? NullName;
             }
         }

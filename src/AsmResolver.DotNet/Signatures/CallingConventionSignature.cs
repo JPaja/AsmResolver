@@ -20,12 +20,12 @@ namespace AsmResolver.DotNet.Signatures
         /// put into the <see cref="ExtendableBlobSignature.ExtraData"/> property.</param>
         /// <returns>The read signature.</returns>
         public static CallingConventionSignature? FromReader(
-            in BlobReadContext context,
+            ref BlobReaderContext context,
             ref BinaryStreamReader reader,
             bool readToEnd = true)
         {
-            var signature = ReadSignature(context, ref reader);
-            if (readToEnd)
+            var signature = ReadSignature(ref context, ref reader);
+            if (readToEnd && reader.CanRead(1))
             {
                 byte[] extraData = reader.ReadToEnd();
                 if (signature is not null)
@@ -35,7 +35,7 @@ namespace AsmResolver.DotNet.Signatures
             return signature;
         }
 
-        private static CallingConventionSignature? ReadSignature(in BlobReadContext context, ref BinaryStreamReader reader)
+        private static CallingConventionSignature? ReadSignature(ref BlobReaderContext context, ref BinaryStreamReader reader)
         {
             byte flag = reader.ReadByte();
             reader.Offset--;
@@ -50,19 +50,20 @@ namespace AsmResolver.DotNet.Signatures
                 case CallingConventionAttributes.ThisCall:
                 case CallingConventionAttributes.VarArg:
                 case CallingConventionAttributes.Unmanaged:
-                    return MethodSignature.FromReader(context, ref reader);
+                case CallingConventionAttributes.NativeVarArg:
+                    return MethodSignature.FromReader(ref context, ref reader);
 
                 case CallingConventionAttributes.Property:
-                    return PropertySignature.FromReader(context, ref reader);
+                    return PropertySignature.FromReader(ref context, ref reader);
 
                 case CallingConventionAttributes.Local:
-                    return LocalVariablesSignature.FromReader(context, ref reader);
+                    return LocalVariablesSignature.FromReader(ref context, ref reader);
 
                 case CallingConventionAttributes.GenericInstance:
-                    return GenericInstanceMethodSignature.FromReader(context, ref reader);
+                    return GenericInstanceMethodSignature.FromReader(ref context, ref reader);
 
                 case CallingConventionAttributes.Field:
-                    return FieldSignature.FromReader(context, ref reader);
+                    return FieldSignature.FromReader(ref context, ref reader);
             }
 
             throw new NotSupportedException($"Invalid or unsupported calling convention signature header {flag:X2}.");
@@ -84,6 +85,15 @@ namespace AsmResolver.DotNet.Signatures
         {
             get;
             set;
+        }
+
+        /// <summary>
+        /// When this signature references a method signature, gets or sets the calling convention that is used.
+        /// </summary>
+        public CallingConventionAttributes CallingConvention
+        {
+            get => Attributes & SignatureTypeMask;
+            set => Attributes = (Attributes & ~SignatureTypeMask) | value;
         }
 
         /// <summary>
@@ -137,16 +147,6 @@ namespace AsmResolver.DotNet.Signatures
             get => (Attributes & CallingConventionAttributes.ExplicitThis) != 0;
             set => Attributes = (Attributes & ~CallingConventionAttributes.ExplicitThis)
                                 | (value ? CallingConventionAttributes.ExplicitThis : 0);
-        }
-
-        /// <summary>
-        /// Gets or sets a value indicating whether the signature is part of a vararg method signature.
-        /// </summary>
-        public bool IsSentinel
-        {
-            get => (Attributes & CallingConventionAttributes.Sentinel) != 0;
-            set => Attributes = (Attributes & ~CallingConventionAttributes.Sentinel)
-                                | (value ? CallingConventionAttributes.Sentinel : 0);
         }
 
         /// <inheritdoc />

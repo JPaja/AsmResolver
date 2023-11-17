@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using AsmResolver.PE.DotNet.Metadata.Tables.Rows;
 
 namespace AsmResolver.DotNet.Signatures.Types
@@ -7,6 +9,9 @@ namespace AsmResolver.DotNet.Signatures.Types
     /// </summary>
     public class TypeDefOrRefSignature : TypeSignature
     {
+        private ITypeDefOrRef _type;
+        private bool _isValueType;
+
         /// <summary>
         /// Creates a new type signature referencing a type in a type metadata table.
         /// </summary>
@@ -23,9 +28,8 @@ namespace AsmResolver.DotNet.Signatures.Types
         /// <param name="isValueType">Indicates whether the referenced type is a value type or not.</param>
         public TypeDefOrRefSignature(ITypeDefOrRef type, bool isValueType)
         {
-            Type = type;
-            IsValueType = isValueType;
-
+            _type = type;
+            _isValueType = isValueType;
         }
 
         /// <summary>
@@ -33,7 +37,12 @@ namespace AsmResolver.DotNet.Signatures.Types
         /// </summary>
         public ITypeDefOrRef Type
         {
-            get;
+            get => _type;
+            set
+            {
+                _type = value;
+                _isValueType = value.IsValueType;
+            }
         }
 
         /// <inheritdoc />
@@ -52,10 +61,7 @@ namespace AsmResolver.DotNet.Signatures.Types
         public override ModuleDefinition? Module => Type.Module;
 
         /// <inheritdoc />
-        public override bool IsValueType
-        {
-            get;
-        }
+        public override bool IsValueType => _isValueType;
 
         /// <inheritdoc />
         public override TypeDefinition? Resolve() => Type.Resolve();
@@ -70,6 +76,49 @@ namespace AsmResolver.DotNet.Signatures.Types
         public override ITypeDefOrRef? GetUnderlyingTypeDefOrRef() => Type;
 
         /// <inheritdoc />
+        public override TypeSignature GetUnderlyingType()
+        {
+            var type = Type.Resolve();
+
+            if (type is {IsEnum: true})
+                return type.GetEnumUnderlyingType() ?? this;
+
+            return this;
+        }
+
+        /// <inheritdoc />
+        public override TypeSignature GetReducedType()
+        {
+            var underlyingType = GetUnderlyingType();
+            return !ReferenceEquals(underlyingType, this)
+                ? underlyingType.GetReducedType()
+                : this;
+        }
+
+        /// <inheritdoc />
+        public override TypeSignature? GetDirectBaseClass()
+        {
+            var type = Type.Resolve();
+            if (type is null)
+                return null;
+
+            // Interfaces have System.Object as direct base class.
+            return type.IsInterface
+                ? Module!.CorLibTypeFactory.Object
+                : type.BaseType!.ToTypeSignature(false).StripModifiers();
+        }
+
+        /// <inheritdoc />
+        public override IEnumerable<TypeSignature> GetDirectlyImplementedInterfaces()
+        {
+            var type = Type.Resolve();
+            if (type is null)
+                return Enumerable.Empty<TypeSignature>();
+
+            return type.Interfaces.Select(i => i.Interface!.ToTypeSignature(false));
+        }
+
+        /// <inheritdoc />
         public override TResult AcceptVisitor<TResult>(ITypeSignatureVisitor<TResult> visitor) =>
             visitor.VisitTypeDefOrRef(this);
 
@@ -79,7 +128,7 @@ namespace AsmResolver.DotNet.Signatures.Types
             visitor.VisitTypeDefOrRef(this, state);
 
         /// <inheritdoc />
-        protected override void WriteContents(BlobSerializationContext context)
+        protected override void WriteContents(in BlobSerializationContext context)
         {
             var writer = context.Writer;
             writer.WriteByte((byte) ElementType);

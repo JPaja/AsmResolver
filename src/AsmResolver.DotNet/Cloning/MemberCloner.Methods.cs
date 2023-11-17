@@ -54,7 +54,12 @@ namespace AsmResolver.DotNet.Cloning
         private void DeepCopyMethods(MemberCloneContext context)
         {
             foreach (var method in _methodsToClone)
+            {
                 DeepCopyMethod(context, method);
+                var clonedMember = (MethodDefinition)context.ClonedMembers[method];
+                _listeners.OnClonedMember(method, clonedMember);
+                _listeners.OnClonedMethod(method, clonedMember);
+            }
         }
 
         private void DeepCopyMethod(MemberCloneContext context, MethodDefinition method)
