@@ -277,5 +277,76 @@ namespace AsmResolver.DotNet.Tests
             var newType = Assert.IsAssignableFrom<TypeReference>(newGenericType.TypeArguments[0].GetUnderlyingTypeDefOrRef());
             Assert.Equal<ITypeDefOrRef>(sourceType, newType, SignatureComparer.Default);
         }
+
+        [Fact]
+        public void ReadFunctionPointerFieldWithStdcallCallingConvention()
+        {
+            var module = ModuleDefinition.FromFile(typeof(FunctionPointerFields).Assembly.Location, TestReaderParameters);
+            var type = module.TopLevelTypes.First(t => t.Name == nameof(FunctionPointerFields));
+            var field = type.Fields.First(f => f.Name == nameof(FunctionPointerFields.StdcallFnPtr));
+
+            var fnPtr = Assert.IsType<FunctionPointerTypeSignature>(field.Signature!.FieldType);
+            // AsmResolver promotes CModOpt(CallConvStdcall) into the CallingConvention attribute
+            Assert.Equal(CallingConventionAttributes.StdCall, fnPtr.Signature.CallingConvention);
+        }
+
+        [Fact]
+        public void ReadFunctionPointerFieldWithCdeclCallingConvention()
+        {
+            var module = ModuleDefinition.FromFile(typeof(FunctionPointerFields).Assembly.Location, TestReaderParameters);
+            var type = module.TopLevelTypes.First(t => t.Name == nameof(FunctionPointerFields));
+            var field = type.Fields.First(f => f.Name == nameof(FunctionPointerFields.CdeclFnPtr));
+
+            var fnPtr = Assert.IsType<FunctionPointerTypeSignature>(field.Signature!.FieldType);
+            // AsmResolver promotes CModOpt(CallConvCdecl) into the CallingConvention attribute
+            Assert.Equal(CallingConventionAttributes.C, fnPtr.Signature.CallingConvention);
+        }
+
+        [Fact]
+        public void ReadFunctionPointerFieldWithPlainUnmanagedCallingConvention()
+        {
+            var module = ModuleDefinition.FromFile(typeof(FunctionPointerFields).Assembly.Location, TestReaderParameters);
+            var type = module.TopLevelTypes.First(t => t.Name == nameof(FunctionPointerFields));
+            var field = type.Fields.First(f => f.Name == nameof(FunctionPointerFields.UnmanagedDefaultFnPtr));
+
+            var fnPtr = Assert.IsType<FunctionPointerTypeSignature>(field.Signature!.FieldType);
+            Assert.Equal(CallingConventionAttributes.Unmanaged, fnPtr.Signature.CallingConvention);
+            Assert.IsNotType<CustomModifierTypeSignature>(fnPtr.Signature.ReturnType);
+        }
+
+        [Fact]
+        public void ReadFunctionPointerFieldWithManagedCallingConvention()
+        {
+            var module = ModuleDefinition.FromFile(typeof(FunctionPointerFields).Assembly.Location, TestReaderParameters);
+            var type = module.TopLevelTypes.First(t => t.Name == nameof(FunctionPointerFields));
+            var field = type.Fields.First(f => f.Name == nameof(FunctionPointerFields.ManagedFnPtr));
+
+            var fnPtr = Assert.IsType<FunctionPointerTypeSignature>(field.Signature!.FieldType);
+            Assert.Equal(CallingConventionAttributes.Default, fnPtr.Signature.CallingConvention);
+        }
+
+        [Fact]
+        public void FunctionPointerFieldRoundTrip()
+        {
+            var module = ModuleDefinition.FromFile(typeof(FunctionPointerFields).Assembly.Location, TestReaderParameters);
+            var type = module.TopLevelTypes.First(t => t.Name == nameof(FunctionPointerFields));
+
+            var stream = new MemoryStream();
+            module.Write(stream);
+            var newModule = ModuleDefinition.FromBytes(stream.ToArray(), TestReaderParameters);
+            var newType = newModule.TopLevelTypes.First(t => t.Name == nameof(FunctionPointerFields));
+
+            foreach (var originalField in type.Fields)
+            {
+                var newField = newType.Fields.First(f => f.Name == originalField.Name);
+                var originalFnPtr = Assert.IsType<FunctionPointerTypeSignature>(originalField.Signature!.FieldType);
+                var newFnPtr = Assert.IsType<FunctionPointerTypeSignature>(newField.Signature!.FieldType);
+
+                Assert.Equal(originalFnPtr.Signature.CallingConvention, newFnPtr.Signature.CallingConvention);
+                Assert.Equal(originalFnPtr.Signature.ParameterTypes.Count, newFnPtr.Signature.ParameterTypes.Count);
+            }
+        }
+
     }
 }
+
