@@ -31,6 +31,18 @@ public partial class InlineSiteSymbol : CodeViewSymbol, IScopeCodeViewSymbol
     /// <inheritdoc />
     public override CodeViewSymbolType CodeViewSymbolType => CodeViewSymbolType.InlineSite;
 
+    /// <summary>
+    /// Gets or sets the number of times this inline site was invoked.
+    /// </summary>
+    /// <remarks>
+    /// This property is only populated for S_INLINESITE2 records. For S_INLINESITE records, it defaults to <c>null</c>.
+    /// </remarks>
+    public uint? Invocations
+    {
+        get;
+        set;
+    }
+
     /// <inheritdoc />
     public IList<ICodeViewSymbol> Symbols
     {
