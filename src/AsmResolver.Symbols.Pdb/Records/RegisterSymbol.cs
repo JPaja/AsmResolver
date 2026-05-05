@@ -28,12 +28,23 @@ public partial class RegisterSymbol : CodeViewSymbol, IVariableSymbol
     }
 
     /// <inheritdoc />
-    public override CodeViewSymbolType CodeViewSymbolType => CodeViewSymbolType.Register;
+    public override CodeViewSymbolType CodeViewSymbolType => IsManaged
+        ? CodeViewSymbolType.ManRegister
+        : CodeViewSymbolType.Register;
 
     /// <summary>
     /// Gets or sets the register that defines the variable.
     /// </summary>
     public ushort Register
+    {
+        get;
+        set;
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether this is a managed register symbol.
+    /// </summary>
+    public bool IsManaged
     {
         get;
         set;

@@ -27,7 +27,18 @@ public partial class BlockSymbol : CodeViewSymbol, IScopeCodeViewSymbol
     }
 
     /// <inheritdoc />
-    public override CodeViewSymbolType CodeViewSymbolType => CodeViewSymbolType.Block32;
+    public override CodeViewSymbolType CodeViewSymbolType => IsWithScope
+        ? CodeViewSymbolType.With32
+        : CodeViewSymbolType.Block32;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether this is a <c>with</c> scope symbol (S_WITH32) rather than a block symbol.
+    /// </summary>
+    public bool IsWithScope
+    {
+        get;
+        set;
+    }
 
     /// <inheritdoc />
     public IList<ICodeViewSymbol> Symbols
@@ -96,5 +107,5 @@ public partial class BlockSymbol : CodeViewSymbol, IScopeCodeViewSymbol
     protected virtual Utf8String? GetName() => null;
 
     /// <inheritdoc />
-    public override string ToString() => $"S_BLOCK32: [{SegmentIndex:X4}:{Offset:X8}] {Name}";
+    public override string ToString() => $"S_{CodeViewSymbolType.ToString().ToUpper()}: [{SegmentIndex:X4}:{Offset:X8}] {Name}";
 }

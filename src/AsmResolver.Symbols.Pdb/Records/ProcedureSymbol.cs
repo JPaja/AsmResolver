@@ -45,6 +45,13 @@ public partial class ProcedureSymbol : CodeViewSymbol, IScopeCodeViewSymbol
     {
         get
         {
+            if (IsManaged)
+            {
+                return IsGlobal
+                    ? CodeViewSymbolType.GManProc
+                    : CodeViewSymbolType.LManProc;
+            }
+
             if (ProcedureType is not null)
             {
                 return IsGlobal
@@ -74,6 +81,15 @@ public partial class ProcedureSymbol : CodeViewSymbol, IScopeCodeViewSymbol
     {
         get => !IsGlobal;
         set => IsGlobal = !value;
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the symbol is a managed procedure symbol.
+    /// </summary>
+    public bool IsManaged
+    {
+        get;
+        set;
     }
 
     /// <inheritdoc />

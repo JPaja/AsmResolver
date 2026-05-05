@@ -90,6 +90,44 @@ public abstract class CodeViewSymbol : ICodeViewSymbol
             LThread32 => new SerializedThreadStorageSymbol(context, dataReader, false),
             Trampoline => new SerializedTrampolineSymbol(dataReader),
             VFTable32 => new SerializedVFTableSymbol(context, dataReader),
+
+            // Simple/legacy symbols
+            SSearch => new SerializedStartSearchSymbol(dataReader),
+            Skip => new SkipSymbol(dataReader.ReadToEnd()),
+            EndArg => new EndArgSymbol(),
+            Return => new SerializedReturnSymbol(dataReader),
+            EntryThis => new EntryThisSymbol(),
+            Align => new AlignSymbol(dataReader.ReadToEnd()),
+            Oem => new SerializedOemSymbol(dataReader),
+            CexModel32 => new ChangeExecutionModelSymbol(dataReader.ReadToEnd()),
+            SLink32 => new StaticLinkSymbol(dataReader.ReadToEnd()),
+
+            // Managed code symbols
+            ManFrameRel => new SerializedBasePointerRelativeSymbol(context, dataReader, true),
+            ManRegister => new SerializedRegisterSymbol(context, dataReader, true),
+            ManRegRel => new SerializedRegisterRelativeSymbol(context, dataReader, true),
+            GManProc => new SerializedProcedureSymbol(context, dataReader, true, false, true),
+            LManProc => new SerializedProcedureSymbol(context, dataReader, false, false, true),
+
+            // Slot symbols
+            LocalSlot => new SerializedSlotSymbol(context, dataReader, LocalSlot),
+            ParamSlot => new SerializedSlotSymbol(context, dataReader, ParamSlot),
+            ManSlot => new SerializedSlotSymbol(context, dataReader, ManSlot),
+
+            // Many-register symbols
+            ManyReg => new SerializedManyRegisterSymbol(context, dataReader, ManyReg),
+            ManManyReg => new SerializedManyRegisterSymbol(context, dataReader, ManManyReg),
+            ManyReg2 => new SerializedManyRegister2Symbol(context, dataReader, ManyReg2),
+            ManManyReg2 => new SerializedManyRegister2Symbol(context, dataReader, ManManyReg2),
+
+            // With32 (lexical scope, same layout as Block32)
+            With32 => new SerializedBlockSymbol(context, dataReader, true),
+
+            // Link-time generated symbols
+            ModTypeRef => new SerializedModTypeRefSymbol(dataReader),
+            RefMiniPdb => new SerializedRefMiniPdbSymbol(dataReader),
+            PdbMap => new SerializedPdbMapSymbol(dataReader),
+
             _ => new UnknownSymbol(type, dataReader.ReadToEnd())
         };
     }

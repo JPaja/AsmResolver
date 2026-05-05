@@ -17,7 +17,8 @@ public class SerializedBasePointerRelativeSymbol : BasePointerRelativeSymbol
     /// </summary>
     /// <param name="context">The reading context in which the symbol is situated in.</param>
     /// <param name="reader">The input stream to read from.</param>
-    public SerializedBasePointerRelativeSymbol(PdbReaderContext context, BinaryStreamReader reader)
+    /// <param name="isManaged">Indicates the symbol is a managed frame-relative symbol.</param>
+    public SerializedBasePointerRelativeSymbol(PdbReaderContext context, BinaryStreamReader reader, bool isManaged = false)
     {
         _context = context;
 
@@ -25,6 +26,7 @@ public class SerializedBasePointerRelativeSymbol : BasePointerRelativeSymbol
         _typeIndex = reader.ReadUInt32();
 
         _nameReader = reader;
+        IsManaged = isManaged;
     }
 
     /// <inheritdoc />

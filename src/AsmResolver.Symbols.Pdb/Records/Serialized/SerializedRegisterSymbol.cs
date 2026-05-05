@@ -17,12 +17,14 @@ public class SerializedRegisterSymbol : RegisterSymbol
     /// </summary>
     /// <param name="context">The reading context in which the symbol is situated in.</param>
     /// <param name="reader">The input stream to read from.</param>
-    public SerializedRegisterSymbol(PdbReaderContext context, BinaryStreamReader reader)
+    /// <param name="isManaged">Indicates the symbol is a managed register symbol.</param>
+    public SerializedRegisterSymbol(PdbReaderContext context, BinaryStreamReader reader, bool isManaged = false)
     {
         _context = context;
         _typeIndex = reader.ReadUInt32();
         Register = reader.ReadUInt16();
         _nameReader = reader;
+        IsManaged = isManaged;
     }
 
     /// <inheritdoc />

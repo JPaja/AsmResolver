@@ -14,7 +14,8 @@ public class SerializedBlockSymbol : BlockSymbol
     /// </summary>
     /// <param name="context">The reading context in which the symbol is situated in.</param>
     /// <param name="reader">The input stream to read from.</param>
-    public SerializedBlockSymbol(PdbReaderContext context, BinaryStreamReader reader)
+    /// <param name="isWithScope">Indicates whether this is a <c>with</c> scope symbol.</param>
+    public SerializedBlockSymbol(PdbReaderContext context, BinaryStreamReader reader, bool isWithScope = false)
     {
         _ = reader.ReadUInt32(); // pParent
         _ = reader.ReadUInt32(); // pEnd
@@ -24,6 +25,7 @@ public class SerializedBlockSymbol : BlockSymbol
         SegmentIndex = reader.ReadUInt16();
 
         _nameReader = reader;
+        IsWithScope = isWithScope;
     }
 
     /// <inheritdoc />

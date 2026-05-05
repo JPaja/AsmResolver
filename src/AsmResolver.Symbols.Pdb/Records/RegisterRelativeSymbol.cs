@@ -30,7 +30,9 @@ public partial class RegisterRelativeSymbol : CodeViewSymbol, IRegisterRelativeS
     }
 
     /// <inheritdoc />
-    public override CodeViewSymbolType CodeViewSymbolType => CodeViewSymbolType.RegRel32;
+    public override CodeViewSymbolType CodeViewSymbolType => IsManaged
+        ? CodeViewSymbolType.ManRegRel
+        : CodeViewSymbolType.RegRel32;
 
     /// <summary>
     /// Gets or sets the base register.
@@ -45,6 +47,15 @@ public partial class RegisterRelativeSymbol : CodeViewSymbol, IRegisterRelativeS
     /// Gets or sets the offset relative to the base register.
     /// </summary>
     public int Offset
+    {
+        get;
+        set;
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether this is a managed register-relative symbol.
+    /// </summary>
+    public bool IsManaged
     {
         get;
         set;

@@ -28,12 +28,23 @@ public partial class BasePointerRelativeSymbol : CodeViewSymbol, IRegisterRelati
     }
 
     /// <inheritdoc />
-    public override CodeViewSymbolType CodeViewSymbolType => CodeViewSymbolType.BPRel32;
+    public override CodeViewSymbolType CodeViewSymbolType => IsManaged
+        ? CodeViewSymbolType.ManFrameRel
+        : CodeViewSymbolType.BPRel32;
 
     /// <summary>
     /// Gets or sets the offset relative to the base pointer.
     /// </summary>
     public int Offset
+    {
+        get;
+        set;
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether this is a managed frame-relative symbol.
+    /// </summary>
+    public bool IsManaged
     {
         get;
         set;

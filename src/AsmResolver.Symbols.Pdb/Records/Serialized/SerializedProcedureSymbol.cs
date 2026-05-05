@@ -20,7 +20,8 @@ public class SerializedProcedureSymbol : ProcedureSymbol
     /// <param name="reader">The input stream to read from.</param>
     /// <param name="isGlobal">Indicates the symbol is a global symbol.</param>
     /// <param name="isId">Indicates the symbol references a function ID instead of a procedure type.</param>
-    public SerializedProcedureSymbol(PdbReaderContext context, BinaryStreamReader reader, bool isGlobal, bool isId)
+    /// <param name="isManaged">Indicates the symbol is a managed procedure symbol.</param>
+    public SerializedProcedureSymbol(PdbReaderContext context, BinaryStreamReader reader, bool isGlobal, bool isId, bool isManaged = false)
     {
         _context = context;
 
@@ -41,6 +42,7 @@ public class SerializedProcedureSymbol : ProcedureSymbol
         _nameReader = reader;
         IsGlobal = isGlobal;
         _isId = isId;
+        IsManaged = isManaged;
     }
 
     /// <inheritdoc />
