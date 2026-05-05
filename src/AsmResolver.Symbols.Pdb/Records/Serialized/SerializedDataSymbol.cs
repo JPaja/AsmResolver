@@ -18,7 +18,8 @@ public class SerializedDataSymbol : DataSymbol
     /// <param name="context">The reading context in which the symbol is situated in.</param>
     /// <param name="reader">The input stream to read from.</param>
     /// <param name="isGlobal">Indicates the symbol is a global data symbol.</param>
-    public SerializedDataSymbol(PdbReaderContext context, BinaryStreamReader reader, bool isGlobal)
+    /// <param name="isManaged">Indicates the symbol is a managed data symbol.</param>
+    public SerializedDataSymbol(PdbReaderContext context, BinaryStreamReader reader, bool isGlobal, bool isManaged = false)
     {
         _context = context;
 
@@ -26,6 +27,7 @@ public class SerializedDataSymbol : DataSymbol
         Offset = reader.ReadUInt32();
         SegmentIndex = reader.ReadUInt16();
         IsGlobal = isGlobal;
+        IsManaged = isManaged;
 
         _nameReader = reader;
     }

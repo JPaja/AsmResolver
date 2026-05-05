@@ -17,10 +17,12 @@ public class SerializedUserDefinedTypeSymbol : UserDefinedTypeSymbol
     /// </summary>
     /// <param name="context">The reading context in which the symbol is situated in.</param>
     /// <param name="reader">The input stream to read from.</param>
-    public SerializedUserDefinedTypeSymbol(PdbReaderContext context, BinaryStreamReader reader)
+    /// <param name="isCobol">Indicates the symbol is a COBOL user-defined type.</param>
+    public SerializedUserDefinedTypeSymbol(PdbReaderContext context, BinaryStreamReader reader, bool isCobol = false)
     {
         _context = context;
         _typeIndex = reader.ReadUInt32();
+        IsCobol = isCobol;
         _nameReader = reader;
     }
 

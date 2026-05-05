@@ -28,7 +28,18 @@ public partial class ConstantSymbol : CodeViewSymbol
     }
 
     /// <inheritdoc />
-    public override CodeViewSymbolType CodeViewSymbolType => CodeViewSymbolType.Constant;
+    public override CodeViewSymbolType CodeViewSymbolType => IsManaged
+        ? CodeViewSymbolType.ManConstant
+        : CodeViewSymbolType.Constant;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the symbol is a managed constant.
+    /// </summary>
+    public bool IsManaged
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Gets or sets the value type of the constant.
@@ -78,5 +89,5 @@ public partial class ConstantSymbol : CodeViewSymbol
     protected virtual CodeViewTypeRecord? GetConstantType() => null;
 
     /// <inheritdoc />
-    public override string ToString() => $"S_CONSTANT: {ConstantType} {Name} = {Value}";
+    public override string ToString() => $"S_{CodeViewSymbolType.ToString().ToUpper()}: {ConstantType} {Name} = {Value}";
 }

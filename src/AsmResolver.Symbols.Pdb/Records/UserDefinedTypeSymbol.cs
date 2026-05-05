@@ -26,7 +26,18 @@ public partial class UserDefinedTypeSymbol : CodeViewSymbol
     }
 
     /// <inheritdoc />
-    public override CodeViewSymbolType CodeViewSymbolType => CodeViewSymbolType.Udt;
+    public override CodeViewSymbolType CodeViewSymbolType => IsCobol
+        ? CodeViewSymbolType.CobolUdt
+        : CodeViewSymbolType.Udt;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the symbol is a COBOL user-defined type.
+    /// </summary>
+    public bool IsCobol
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Gets or sets the name of the type.
@@ -67,5 +78,5 @@ public partial class UserDefinedTypeSymbol : CodeViewSymbol
     protected virtual CodeViewTypeRecord? GetSymbolType() => null;
 
     /// <inheritdoc />
-    public override string ToString() => $"S_UDT: {SymbolType} {Name}";
+    public override string ToString() => $"S_{CodeViewSymbolType.ToString().ToUpper()}: {SymbolType} {Name}";
 }

@@ -26,9 +26,13 @@ public partial class DataSymbol : CodeViewSymbol, IVariableSymbol
     }
 
     /// <inheritdoc />
-    public override CodeViewSymbolType CodeViewSymbolType => IsGlobal
-        ? CodeViewSymbolType.GData32
-        : CodeViewSymbolType.LData32;
+    public override CodeViewSymbolType CodeViewSymbolType => (IsGlobal, IsManaged) switch
+    {
+        (true, false) => CodeViewSymbolType.GData32,
+        (false, false) => CodeViewSymbolType.LData32,
+        (true, true) => CodeViewSymbolType.GManData,
+        (false, true) => CodeViewSymbolType.LManData,
+    };
 
     /// <summary>
     /// Gets or sets a value indicating whether the symbol is a global data symbol.
@@ -46,6 +50,15 @@ public partial class DataSymbol : CodeViewSymbol, IVariableSymbol
     {
         get => !IsGlobal;
         set => IsGlobal = !value;
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the symbol is a managed data symbol.
+    /// </summary>
+    public bool IsManaged
+    {
+        get;
+        set;
     }
 
     /// <summary>

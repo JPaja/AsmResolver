@@ -17,11 +17,13 @@ public class SerializedConstantSymbol : ConstantSymbol
     /// </summary>
     /// <param name="context">The reading context in which the symbol is situated in.</param>
     /// <param name="reader">The input stream to read from.</param>
-    public SerializedConstantSymbol(PdbReaderContext context, BinaryStreamReader reader)
+    /// <param name="isManaged">Indicates the symbol is a managed constant.</param>
+    public SerializedConstantSymbol(PdbReaderContext context, BinaryStreamReader reader, bool isManaged = false)
     {
         _context = context;
         _typeIndex = reader.ReadUInt32();
         Value = reader.ReadUInt16();
+        IsManaged = isManaged;
         _nameReader = reader;
     }
 
