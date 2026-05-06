@@ -827,6 +827,11 @@ public enum CodeViewSymbolType : ushort
     PogoData = 0x115c,
 
     /// <summary>
+    /// Indicates the symbol is an inlinees list.
+    /// </summary>
+    Inlinees = 0x1168,
+
+    /// <summary>
     /// Indicates the symbol is a extended inline site information
     /// </summary>
     InlineSite2 = 0x115d,
